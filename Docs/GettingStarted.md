@@ -69,6 +69,10 @@ This creates a basic four-wheel starting point, not a tuned vehicle or a guarant
 
 For Enhanced Input, get the vehicle's `DriveAssembly` reference in your controller and pass the action value to the matching function on **Triggered** (or while an axis is active). Throttle, brake, clutch, and handbrake take values from **0 to 1**; steering takes **-1 to 1**. For example, a throttle trigger should call `InputThrottle(Value)` and a steering axis should call `InputSteering(Value)`. On **Completed** or **Canceled**, call the same function with `0` so the input is released; for a digital button, send `1` on **Started** and `0` on release. Map shift buttons to `ShiftUp` / `ShiftDown`, and an engine toggle to the engine start/shut functions. The sign used for left and right steering depends on how the input axis is mapped. The example's Enhanced Input assets are under `Content/Template/Input/`; inspect its controller Blueprint for one implementation.
 
+For a racing wheel or pedals, set **Direct Input** on the axis node, including the release call. The axis skips interpolation from the next physics update onward. Direct steering also bypasses the axle's countersteering assist while retaining its response curve and speed-based steering scale. The next command with **Direct Input** off restores interpolation and allows any configured steering assist to resume.
+
+For paddles or buttons, call `ShiftUp` or `ShiftDown` on **Started** with **Immediate** enabled to skip the simulated shift delay. For an H-pattern shifter, disable **Automatic Gearbox** and **Sequential Gearbox**. Call `ShiftToTargetGear` with **Immediate** enabled and the selected gear number. Use `-1` for first reverse and `0` when no gear position is held. These actions can also be bound to keyboard keys.
+
 Smooth steering and throttle changes usually produce more controllable behavior than instant input jumps. Input curves or low-pass filtering can help tune the response.
 
 ### Networking scope

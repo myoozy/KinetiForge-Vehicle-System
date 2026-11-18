@@ -1095,12 +1095,17 @@ void UVehicleWheelComponent::GetWheelCoordinator(UVehicleWheelCoordinatorCompone
 
 float UVehicleWheelComponent::ComputeFeedBackTorque()
 {
-	// get machanism trail
-	FTransform3f ChassisTransform = FTransform3f(ChassisAsyncWorldTransform);
-	FVector3f SteerAxis = ChassisTransform.TransformVector(GetSuspensionStateForCaller().SteerAxisChassisDirection);
-	FVector3f Arm = WheelConfig.Radius * SteerAxis.ProjectOnToNormal(GetSuspensionStateForCaller().ImpactWorldNormal);
-	FVector3f Torque = FVector3f::CrossProduct(Arm, GetWheelStateForCaller().TireForce);
-	return FVector3f::DotProduct(SteerAxis, Torque);
+	const FVehicleSuspensionSimState& Suspension = GetSuspensionStateForCaller();
+	if (!Suspension.bWheelOnGround) return 0.f;
+
+	const FTransform ChassisTransform = IsInGameThread() ? ChassisAsyncWorldTransform : GetSimulationChassisTransform();
+	const FVector SteerAxis = ChassisTransform.TransformVectorNoScale(FVector(Suspension.SteerAxisChassisDirection)).GetSafeNormal();
+	const FVector AxisPoint = ChassisTransform.TransformPositionNoScale(FVector(Suspension.LowerBallJointChassisLocation));
+	const FVector ArmMeters = (Suspension.ImpactWorldLocation - AxisPoint) * 0.01;
+	const FVector ContactForce = FVector(GetWheelStateForCaller().TireForce)
+		+ FVector(Suspension.ImpactWorldNormal) * Suspension.ForceAlongImpactNormal;
+	const float Torque = static_cast<float>(FVector::DotProduct(SteerAxis, FVector::CrossProduct(ArmMeters, ContactForce)));
+	return FMath::IsFinite(Torque) ? Torque : 0.f;
 }
 
 FTransform UVehicleWheelComponent::GetChassisWorldTransform()

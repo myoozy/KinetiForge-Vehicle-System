@@ -34,10 +34,19 @@ void FVehicleDriveRuntime::Update(float DeltaTime, const FVehiclePhysicsExecutio
 		UVehicleUtilities::SafeDivide(DeltaTime, Input.Settings.SubstepDeltaTime)));
 	const float SubstepDeltaTime = DeltaTime / Substeps;
 
-	// Suspension preparation precedes the input and drivetrain substeps, as in the component path.
+	const bool bDirectSteering = FVehicleInputSolver::UsesDirectInput(Input.InputValues, EVehicleInputAxis::Steering);
+	if (bDirectSteering)
+	{
+		// Axle preparation reads Final.Steering before the regular input substeps update it.
+		FVehicleInputStepContext SteeringContext;
+		SteeringContext.LocalLongitudinalVelocity = Telemetry.LocalLinearVelocity.X;
+		FVehicleInputSolver::UpdateAxis(Input.Settings, Input.InputValues, SteeringContext, EVehicleInputAxis::Steering, DeltaTime);
+	}
+
+	// Suspension preparation precedes the drivetrain substeps.
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(KinetiForgeVehicle_DriveAssembly_SuspensionPreStep);
-		for (auto& Axle : Axles) Axle.PreStep(Resolver, DeltaTime, Input.InputValues.Final.Steering);
+		for (auto& Axle : Axles) Axle.PreStep(Resolver, DeltaTime, Input.InputValues.Final.Steering, bDirectSteering);
 	}
 	for (int32 Substep = 0; Substep < Substeps; ++Substep)
 	{

@@ -1454,8 +1454,11 @@ void UVehicleDriveAssemblyComponent::RefreshPowerUnitBridge()
 	TSharedPtr<FVehiclePowerUnitBridge, ESPMode::ThreadSafe> Bridge = GetPowerUnitBridge();
 	if (!Bridge.IsValid()) return;
 	const FVehiclePowerUnitResult Result = Bridge->ReadResult();
-	InputValues = Result.InputValues;
-	InputValues.Raw = RequestedInputRaw; // Older output must not undo pending player/network commands.
+	// Raw values and their interpolation modes belong to the latest player/network commands.
+	InputValues.Raw = RequestedInputRaw;
+	InputValues.Smoothened = Result.InputValues.Smoothened;
+	InputValues.Final = Result.InputValues.Final;
+	InputValues.bSwitchThrottleAndBrake = Result.InputValues.bSwitchThrottleAndBrake;
 	PhysicsDeltaTime = Result.Telemetry.PhysicsDeltaTime;
 	NumOfWheelsOnGround = Result.Telemetry.NumOfWheelsOnGround;
 	NumOfDriveAxles = Result.Telemetry.NumOfDriveAxles;

@@ -375,4 +375,55 @@ bool FVehicleInputSolverAssistAndMailboxTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Every frozen assist row was exercised"), ReferenceRow, 3);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDirectInputTest,
+	"KinetiForge.Drivetrain.Input.DirectInput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleDirectInputTest::RunTest(const FString& Parameters)
+{
+	FVehiclePowerUnitBridge Bridge{FVehiclePowerUnitRuntime(), FVehicleDriveInputRuntime()};
+	FVehicleDriveInputRuntime& Runtime = Bridge.GetDriveInputForSimulation();
+	Runtime.Settings.Assist.bAutomaticClutch = false;
+	Runtime.Settings.Steering.ResponseCurve.bEnabled = true;
+	Runtime.Settings.Steering.ResponseCurve.Curve.AddKey(0.f, 0.f);
+	Runtime.Settings.Steering.ResponseCurve.Curve.AddKey(1.f, 0.5f);
+	Runtime.Settings.HighSpeedSteeringScale.bEnabled = true;
+	Runtime.Settings.HighSpeedSteeringScale.Curve.AddKey(0.f, 0.5f);
+	Runtime.Settings.HighSpeedSteeringScale.Curve.AddKey(20.f, 0.5f);
+
+	Bridge.RequestInput({EVehicleInputAxis::Throttle, 0.8f, true, false});
+	Bridge.RequestInput({EVehicleInputAxis::Brake, 0.6f, false, false});
+	Bridge.RequestInput({EVehicleInputAxis::Clutch, 0.7f, true, false});
+	Bridge.RequestInput({EVehicleInputAxis::Steering, -0.8f, true, false});
+	Bridge.RequestInput({EVehicleInputAxis::Handbrake, 0.f, true, false});
+	Bridge.ConsumeInputs();
+
+	FVehicleInputStepContext Context;
+	Context.bHasGearbox = true;
+	Context.GearboxState.CurrentGear = -1;
+	Context.LocalLongitudinalVelocity = 10.f;
+	constexpr float DeltaTime = 0.01f;
+	const FVehicleInputPipeline& Input = Runtime.InputValues;
+	FVehicleInputSolver::Update(Runtime.Settings, Runtime.InputValues, Context, DeltaTime);
+	TestTrue(TEXT("Direct mode follows the physical pedal when arcade reverse swaps the axes"),
+		NearlyEqual(Input.Final.Brake, 0.8f) && NearlyEqual(Input.Final.Throttle, 0.75f));
+	TestTrue(TEXT("Direct clutch applies its current value"), NearlyEqual(Input.Final.Clutch, 0.7f));
+	TestTrue(TEXT("Direct steering retains signed response and speed scaling"), NearlyEqual(Input.Final.Steering, -0.2f));
+
+	Context.GearboxState.CurrentGear = 1;
+	FVehicleInputSolver::Update(Runtime.Settings, Runtime.InputValues, Context, DeltaTime);
+	TestTrue(TEXT("Direct mode persists when no new pedal sample arrives"),
+		NearlyEqual(Input.Final.Throttle, 0.8f) && NearlyEqual(Input.Final.Brake, 0.75f));
+
+	Bridge.RequestInput({EVehicleInputAxis::Throttle, 0.f, true, false});
+	Bridge.RequestInput({EVehicleInputAxis::Steering, 0.f, false, false});
+	Bridge.ConsumeInputs();
+	Context.LocalLongitudinalVelocity = 0.f;
+	FVehicleInputSolver::Update(Runtime.Settings, Runtime.InputValues, Context, DeltaTime);
+	TestEqual(TEXT("Direct pedal release takes effect on the next update"), Input.Final.Throttle, 0.f);
+	TestTrue(TEXT("A non-direct command restores interpolation on that axis"), NearlyEqual(Input.Smoothened.Steering, -0.775f));
+	TestEqual(TEXT("Direct handbrake applies the auto-hold target without interpolation"), Input.Final.Handbrake, 1.f);
+	return true;
+}
 #endif // WITH_DEV_AUTOMATION_TESTS

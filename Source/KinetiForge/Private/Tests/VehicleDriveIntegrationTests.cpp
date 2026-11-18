@@ -14,6 +14,7 @@
 #include "VehiclePhysicsScene.h"
 #include "VehicleUtilities.h"
 #include "Components/BoxComponent.h"
+#include "Curves/CurveFloat.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PBDRigidsSolver.h"
 #include "Engine/World.h"
@@ -180,6 +181,70 @@ bool FVehicleDriveSceneIntegrationTest::RunTest(const FString& Parameters)
 			Wheels[1]->GetSuspensionState().StaticSprungMass, Wheels[1]->GetHubChassisLocation().Z},
 			{0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01});
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDriveDirectSteeringTest,
+	"KinetiForge.Drivetrain.FixedDrive.DirectSteering",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleDriveDirectSteeringTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleDriveIntegrationTests;
+	FWorldOwner Owner;
+	UWorld* World = CreateWorld(*this, Owner);
+	if (!World) return false;
+	FVehicle Vehicle = CreateVehicle(*World, FVector(0.f, 0.f, 1000.f), false, 12000.f);
+	if (!TestTrue(TEXT("Direct steering fixture registered"), Vehicle.Drive && Vehicle.Axle && Vehicle.Chassis)) return false;
+	FVehicleAxleSteeringConfig SteeringConfig = Vehicle.Axle->GetAxleSteeringConfig();
+	SteeringConfig.bAffectedBySteering = true;
+	Vehicle.Axle->SetAxleSteeringConfig(SteeringConfig);
+	FVehicleSteeringAssistConfig AssistConfig;
+	AssistConfig.bSteeringAssistEnabled = true;
+	Vehicle.Axle->SetSteeringAssistConfig(AssistConfig);
+	auto& InputConfig = Vehicle.Drive->InputConfig;
+	InputConfig.Steering.ResponseCurve = NewObject<UCurveFloat>(Vehicle.Drive);
+	InputConfig.Steering.ResponseCurve->FloatCurve.AddKey(0.f, 0.f);
+	InputConfig.Steering.ResponseCurve->FloatCurve.AddKey(1.f, 0.5f);
+	InputConfig.HighSpeedSteeringScale = NewObject<UCurveFloat>(Vehicle.Drive);
+	InputConfig.HighSpeedSteeringScale->FloatCurve.AddKey(0.f, 0.5f);
+	Flush(*World);
+	PrepareVehicle(Vehicle);
+	if (!TestEqual(TEXT("Direct steering fixture has two wheels"), Vehicle.Drive->GetWheels().Num(), 2)) return false;
+
+	const auto StepWithSideSlip = [&]()
+	{
+		for (UVehicleWheelComponent* Wheel : Vehicle.Drive->GetWheels())
+		{
+			const auto Bridge = Wheel->GetWheelBridge();
+			FVehicleSuspensionSimState Suspension = Bridge->ReadResult().SuspensionState;
+			Suspension.ImpactWorldVelocity = FVector3f(10.f, 5.f, 0.f);
+			Bridge->RequestSuspensionReset(Suspension);
+		}
+		Flush(*World);
+		RefreshPublishedState(Vehicle);
+	};
+
+	Vehicle.Drive->InputThrottle(0.2f, true);
+	Vehicle.Drive->InputSteering(0.f);
+	StepWithSideSlip();
+	TestTrue(TEXT("Countersteering assist activates with ordinary steering and a direct pedal"),
+		Vehicle.Axle->GetAxleState().SteeringAssistInput > 0.f);
+
+	Vehicle.Drive->InputSteering(0.8f, true);
+	StepWithSideSlip();
+	TestEqual(TEXT("Direct steering clears the active assist immediately"), Vehicle.Axle->GetAxleState().SteeringAssistInput, 0.f);
+	TestTrue(TEXT("The current mapped steering sample is used in the same step"),
+		FMath::IsNearlyEqual(Vehicle.Axle->GetSteeringValue(), 0.2f, 1.e-4f));
+
+	Vehicle.Drive->InputSteering(0.f, true);
+	StepWithSideSlip();
+	TestEqual(TEXT("Releasing direct steering centers the axle with no assist"), Vehicle.Axle->GetSteeringValue(), 0.f);
+
+	Vehicle.Drive->InputSteering(0.f);
+	StepWithSideSlip();
+	TestTrue(TEXT("Countersteering assist resumes after switching back to ordinary steering"),
+		Vehicle.Axle->GetAxleState().SteeringAssistInput > 0.f);
 	return true;
 }
 

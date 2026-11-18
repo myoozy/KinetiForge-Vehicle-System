@@ -137,7 +137,7 @@ bool FVehicleAxlePhysicsAssembly::PreStep(const FVehiclePhysicsExecutionContext&
 }
 
 bool FVehicleAxlePhysicsAssembly::PreStep(FVehiclePhysicsMacrostepBodyResolver& Resolver,
-	float MacroDeltaTime, float SteeringInput)
+	float MacroDeltaTime, float SteeringInput, bool bDirectSteering)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(KinetiForgeVehicle_AxleAssembly_PhysicsPreStep);
 	bMacroStepPrepared = false;
@@ -171,7 +171,7 @@ bool FVehicleAxlePhysicsAssembly::PreStep(FVehiclePhysicsMacrostepBodyResolver& 
 	if (Settings.SteeringConfig.bAffectedBySteering)
 	{
 		FVehicleAxleSolver::UpdateSteeringAssist(State, Settings.SteeringConfig,
-			Settings.SteeringAssistConfig, MacroDeltaTime, SteeringInput);
+			Settings.SteeringAssistConfig, MacroDeltaTime, SteeringInput, bDirectSteering);
 		FVehicleAxleSolver::UpdateSteering(State, Settings.SteeringConfig, State.RealSteeringValue,
 			CaptureTrackWidth(Settings.AxleConfig.TrackWidth, Left, Right));
 	}

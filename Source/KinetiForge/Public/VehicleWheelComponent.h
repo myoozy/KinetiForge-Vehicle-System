@@ -493,6 +493,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleWheel")
 	void GetWheelCoordinator(UVehicleWheelCoordinatorComponent*& OutWheelCoordinator);
 
+	/** Mechanical road reaction about this wheel's steering axis, in N m. Positive follows positive wheel steer. */
 	UFUNCTION(BlueprintCallable, Category = "VehicleWheel")
 	float ComputeFeedBackTorque();
 

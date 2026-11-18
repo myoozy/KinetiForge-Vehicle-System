@@ -39,7 +39,8 @@ public:
 	/** Consumes each axle/wheel mailbox once, refreshes borrowed body frames, and runs the
 	 * existing axle steering/suspension/wheel-prestep order. */
 	bool PreStep(const FVehiclePhysicsExecutionContext& Context, float MacroDeltaTime, float SteeringInput);
-	bool PreStep(FVehiclePhysicsMacrostepBodyResolver& Resolver, float MacroDeltaTime, float SteeringInput);
+	bool PreStep(FVehiclePhysicsMacrostepBodyResolver& Resolver, float MacroDeltaTime, float SteeringInput,
+		bool bDirectSteering = false);
 
 	/** Transmission prepare, wheel integration, then same-substep wheel feedback/finalize. */
 	void Substep(const FVehiclePhysicsExecutionContext& Context, float SubstepDeltaTime,
