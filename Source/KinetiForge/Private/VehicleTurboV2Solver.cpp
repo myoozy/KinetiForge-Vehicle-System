@@ -11,6 +11,7 @@ namespace
 	constexpr float MinimumTime = 0.01f;
 	constexpr float MaximumTime = 10.f;
 	constexpr float MaxSubstep = 1.f / 480.f;
+	constexpr float MaximumModeledBoostBar = 10.f;
 
 	float SafeRange(float Value, float Default, float Min, float Max)
 	{
@@ -220,7 +221,7 @@ const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Con
 	const float FullRPM = FMath::IsFinite(Config.FullBoostRPM) && Config.FullBoostRPM >= 1.f
 		? FMath::Min(Config.FullBoostRPM, 100000.f) : FVehicleEngineTurboConfig{}.FullBoostRPM;
 	const float StartRPM = SafeRange(Config.SpoolStartRPM, FMath::Min(1200.f, FullRPM - 1.f), 0.f, FullRPM - 1.f);
-	const float TargetBoost = SafeRange(Config.MaxBoostPressure, 0.f, 0.f, 10.f);
+	const float TargetBoost = SafeRange(Config.MaxBoostPressure, 0.f, 0.f, MaximumModeledBoostBar);
 	const float Rise = SafeRange(Config.SpoolUpDuration, 0.5f, MinimumTime, MaximumTime);
 	const float Fill = SafeRange(Config.PressureBuildDuration, 0.1f, MinimumTime, MaximumTime);
 	const float Vent = SafeRange(Config.PressureDecayDuration, 0.2f, MinimumTime, MaximumTime);
@@ -228,9 +229,19 @@ const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Con
 	const float IdleVacuum = SafeRange(-Config.StaticIntakeRestriction, -FVehicleEngineTurboConfig{}.StaticIntakeRestriction, 0.f, AmbientBar);
 	const float IntakeReferenceRPM = AirflowRPM(EngineIdleRPM) > 0.f ? EngineIdleRPM : FullRPM;
 	const float ClosedThrottleVacuumFraction = IdleVacuum / AmbientBar;
+	// The reference settings do not identify a compressor map. Use the historical
+	// estimate unless the asset supplies its own pressure margin.
+	constexpr float MinimumAutomaticHeadroomBar = 0.35f;
+	constexpr float AutomaticHeadroomToTargetRatio = 0.4f;
+	constexpr float MinimumManualHeadroomBar = 0.01f;
+	const float RequestedHeadroom = Config.CompressorHeadroomBar;
+	const float Headroom = FMath::IsFinite(RequestedHeadroom) && RequestedHeadroom > 0.f
+		? FMath::Clamp(RequestedHeadroom, MinimumManualHeadroomBar, MaximumModeledBoostBar)
+		: FMath::Max(MinimumAutomaticHeadroomBar, AutomaticHeadroomToTargetRatio * TargetBoost);
 	if (C.FullRPM == FullRPM && C.StartRPM == StartRPM && C.TargetBoost == TargetBoost
 		&& C.RiseTime == Rise && C.FillTime == Fill && C.VentTime == Vent && C.CoastTime == Coast
-		&& C.IntakeReferenceRPM == IntakeReferenceRPM && C.ClosedThrottleVacuumFraction == ClosedThrottleVacuumFraction) return C;
+		&& C.IntakeReferenceRPM == IntakeReferenceRPM && C.ClosedThrottleVacuumFraction == ClosedThrottleVacuumFraction
+		&& C.CompressorHeadroomBar == Headroom) return C;
 
 	C.FullRPM = FullRPM;
 	C.StartRPM = StartRPM;
@@ -241,14 +252,11 @@ const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Con
 	C.CoastTime = Coast;
 	C.IntakeReferenceRPM = IntakeReferenceRPM;
 	C.ClosedThrottleVacuumFraction = ClosedThrottleVacuumFraction;
+	C.CompressorHeadroomBar = Headroom;
 	C.MaximumSubstep = FMath::Min(MaxSubstep, FMath::Min(FMath::Min(Rise, Fill), FMath::Min(Vent, Coast)) / 16.f);
 	const float EngineConductance = AirPath(C, FullRPM, 1.f, TargetBoost).CylinderConductance;
 	C.ReferenceFlow = EngineConductance * (AmbientBar + TargetBoost);
-	// The reference settings do not identify a compressor map. Keep an assumed shaft head
-	// margin, then match the flow added above ambient at the full-boost reference point.
-	constexpr float MinimumCompressorHeadroomBar = 0.35f;
-	constexpr float CompressorHeadroomToTargetRatio = 0.4f;
-	const float Headroom = FMath::Max(MinimumCompressorHeadroomBar, CompressorHeadroomToTargetRatio * TargetBoost);
+	// Match the flow added above ambient at the full-boost reference point.
 	C.CompressorHead = TargetBoost + Headroom;
 	C.CompressorConductance = EngineConductance * FMath::Max(TargetBoost, SMALL_NUMBER) / Headroom;
 	C.PipeCapacity = (C.CompressorConductance + EngineConductance) * Fill / Log20;

@@ -234,6 +234,48 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAirPathTest, "KinetiForge.Engine.T
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboLaunchBoostTest, "KinetiForge.Engine.TurboV2.LaunchBoost",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboHeadroomTest, "KinetiForge.Engine.TurboV2.CompressorHeadroom",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboHeadroomTest::RunTest(const FString& Parameters)
+{
+	FVehicleEngineTurboConfig Config;
+	Config.MaxBoostPressure = 0.5f;
+	FVehicleTurboV2Calibration Calibration;
+	const auto& C = VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
+	TestTrue(TEXT("Low boost uses the automatic headroom floor"), FMath::IsNearlyEqual(C.CompressorHead, 0.85f));
+
+	Config.MaxBoostPressure = 1.5f;
+	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
+	TestTrue(TEXT("Higher boost uses proportional automatic headroom"), FMath::IsNearlyEqual(C.CompressorHead, 2.1f));
+	const float AutomaticConductance = C.CompressorConductance;
+	const float BelowFullBoostRPM = FMath::Lerp(C.StartRPM, C.FullRPM, 0.75f);
+	const float AutomaticBoost = VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM);
+	Config.CompressorHeadroomBar = 0.9f;
+	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
+	TestTrue(TEXT("Editing only headroom recalibrates compressor pressure and flow"),
+		FMath::IsNearlyEqual(C.CompressorHead, 2.4f) && C.CompressorConductance < AutomaticConductance);
+	TestFalse(TEXT("Manual headroom changes boost away from the reference point"),
+		FMath::IsNearlyEqual(VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM), AutomaticBoost, 0.001f));
+
+	for (const float Headroom : {0.01f, 0.9f, 10.f})
+	{
+		Config.CompressorHeadroomBar = Headroom;
+		VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
+		FVehicleTurboV2State State;
+		bool bOpen = false;
+		bool bEvent = false;
+		VehicleTurboV2::Advance(C, State, C.FullRPM, 1.f, true, 2.f, bOpen, bEvent);
+		TestTrue(FString::Printf(TEXT("Manual headroom %.2f bar preserves the full-boost target"), Headroom),
+			FMath::IsNearlyEqual(State.ChargeBoost, Config.MaxBoostPressure, 0.01f));
+	}
+
+	Config.CompressorHeadroomBar = std::numeric_limits<float>::quiet_NaN();
+	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
+	TestEqual(TEXT("Invalid headroom restores the automatic estimate"), C.CompressorConductance, AutomaticConductance);
+	return true;
+}
+
 bool FVehicleTurboLaunchBoostTest::RunTest(const FString& Parameters)
 {
 	FVehicleEngineTurboConfig Config;

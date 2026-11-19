@@ -195,6 +195,14 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Anti-Lag Maximum Turbine Drive Ratio", ClampMin = "0.0", ClampMax = "4.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
 	float AntiLagMaxTurbineDriveRatio = 2.f;
+
+	/**
+	 * Extra pressure capability above the boost target at the reference turbo speed, in bar.
+	 * Zero estimates it automatically. Manual values are limited to 0.01–10 bar.
+	 * This changes airflow away from the reference condition. The boost target is set by MaxBoostPressure.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Compressor Pressure Headroom (bar)", ClampMin = "0.0", ClampMax = "10.0", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
+	float CompressorHeadroomBar = 0.f;
 };
 
 /** Native V2 cache. Blueprint and asset serialization use the config above. */
@@ -211,6 +219,7 @@ struct FVehicleTurboV2Calibration
 	float ReferenceFlow = 0.f;
 	float IntakeReferenceRPM = 0.f;
 	float ClosedThrottleVacuumFraction = 0.f;
+	float CompressorHeadroomBar = 0.f;
 	float CompressorHead = 0.f;
 	float CompressorConductance = 0.f;
 	float PipeCapacity = 0.f;
