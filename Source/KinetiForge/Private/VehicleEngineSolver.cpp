@@ -3,6 +3,7 @@
 #include "VehicleEngineSolver.h"
 #include "VehicleUtilities.h"
 #include "VehicleDrivetrainMath.h"
+#include "VehicleTurboV2Solver.h"
 
 FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNaturallyAspiratedEngineConfig& Config)
 {
@@ -25,8 +26,37 @@ FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNatu
 float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
 	const FVehicleEngineTurboConfig& TurboConfig)
 {
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	{
+		FVehicleTurboV2Calibration Calibration;
+		return CalculateMaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f), Calibration);
+	}
 	const float TurboBoost = FMath::Max(0.f, TurboConfig.MaxBoostPressure * TurboConfig.BoostEfficiency);
 	return Parameters.MaxEngineTorque * (1.f + TurboBoost);
+}
+
+float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
+	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
+	FVehicleTurboV2Calibration& TurboCalibration)
+{
+	if (TurboConfig.TurboModel != EVehicleTurboModel::V2) return CalculateMaxTorque(Parameters, TurboConfig);
+	const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, TurboCalibration);
+	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
+	const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
+	const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
+	const auto TorqueAtRPM = [&](float RPM)
+	{
+		const float ChargeBoost = VehicleTurboV2::SteadyChargeBoost(Calibration, RPM);
+		const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, RPM, 1.f, ChargeBoost);
+		return Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value * (1.f + BoostGain);
+	};
+	float Peak = TorqueAtRPM(FMath::Clamp(Calibration.FullRPM, IdleRPM, MaxRPM));
+	for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
+	{
+		const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
+		Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
+	}
+	return FMath::Max(0.f, Peak);
 }
 
 void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Parameters,
@@ -58,10 +88,39 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 
 	/********************* Turbo Charging Logic *********************/
 
-	//turbo charged and na have different behavior
-	//check if engine is really turbo charged
-	if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && Parameters.EngineIdleRPM > 0.f)
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
 	{
+		FVehicleTurboV2State& Turbo = State.TurboV2;
+		State.bIsAntiLagTriggered = false;
+		if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && FMath::IsFinite(TurboConfig.MaxBoostPressure))
+		{
+			const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, Turbo.Calibration);
+			if (!Turbo.bActive)
+			{
+				// Start a different model with bounded values from the current published state.
+				Turbo.Rotor = FMath::Clamp(State.TurboSpool, 0.f, 1.f);
+				Turbo.ChargeBoost = FMath::Clamp(State.TurboPressure, 0.f, Calibration.TargetBoost);
+				Turbo.bActive = true;
+			}
+			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
+			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
+				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback);
+			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
+			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
+			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);
+			IndicatedTorque += bCombustion * Parameters.MaxEngineTorque * TorqueLUT_Value * BoostGain;
+		}
+		else
+		{
+			Turbo.bActive = false;
+			State.TurboSpool = 0.f;
+			State.TurboPressure = 0.f;
+			State.bIsTurboBlowingOff = false;
+		}
+	}
+	else if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && Parameters.EngineIdleRPM > 0.f)
+	{
+		State.TurboV2.bActive = false;
 		float RPMFactor = FMath::GetMappedRangeValueClamped(
 			FVector2f(0.f, TurboConfig.FullBoostRPM),
 			FVector2f(0.0f, 1.0f),
@@ -169,6 +228,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 	}
 	else
 	{
+		State.TurboV2.bActive = false;
 		// clear all cache if not turbo charged
 		State.bIsTurboBlowingOff = false;
 		State.bIsAntiLagTriggered = false;

@@ -141,6 +141,7 @@ void UVehicleEngineComponent::SetNaturallyAspiratedEngineConfig(const FVehicleNa
 void UVehicleEngineComponent::SetTurboConfig(const FVehicleEngineTurboConfig& NewConfig)
 {
 	TurboConfig = NewConfig;
+	RatedTurboTorque.Reset();
 	SubmitRuntimeSettings();
 }
 
@@ -152,11 +153,26 @@ void UVehicleEngineComponent::SetExhaustConfig(const FVehicleEngineExhaustConfig
 
 float UVehicleEngineComponent::GetMaxEngineTorque()
 {
-	return FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig), TurboConfig);
+	if (TurboConfig.TurboModel != EVehicleTurboModel::V2)
+	{
+		return FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig), TurboConfig);
+	}
+	return GetRatedTurboTorque();
+}
+
+float UVehicleEngineComponent::GetRatedTurboTorque() const
+{
+	if (!RatedTurboTorque.IsSet())
+	{
+		RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig),
+			TurboConfig, CachedTorqueLUT, RatedTurboCalibration);
+	}
+	return RatedTurboTorque.GetValue();
 }
 
 void UVehicleEngineComponent::UpdateCachedLookUpTables()
 {
+	RatedTurboTorque.Reset();
 	if (IsValid(NAConfig.EngineTorqueCurve))
 	{
 		CachedTorqueLUT.CopyFromRichCurve(
@@ -180,6 +196,11 @@ FVehicleEngineRuntimeSettings UVehicleEngineComponent::CaptureRuntimeSettings() 
 	Settings.TurboConfig = TurboConfig;
 	Settings.ExhaustConfig = ExhaustConfig;
 	Settings.TorqueLUT = CachedTorqueLUT;
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	{
+		Settings.RatedTurboTorque = GetRatedTurboTorque();
+		Settings.TurboCalibration = RatedTurboCalibration;
+	}
 	return Settings;
 }
 

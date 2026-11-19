@@ -32,6 +32,12 @@ The assembly updates automatically by default. For standalone wheel or axle comp
 
 Class or property names may change between releases. Before opening an upgraded project, back it up and copy the complete `[CoreRedirects]` section from the plugin's `Config/DefaultEngine.ini` into the project's `Config/DefaultEngine.ini` (create the project file if needed). Open the project and resolve any reported asset errors; then inspect and resave affected assets. Many configuration properties are now `protected`; use their corresponding `SetXXXX` functions when Blueprint access requires it.
 
+### Trying Turbo V2
+
+Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2 (Experimental)` in **Turbo Config → Turbo Model** to try the new solver. The engine keeps its existing boost, RPM, and timing values. V2 adds `PressureBuildDuration` (pipe filling, default 0.1 s) and `RotorCoastDuration` (shaft slowdown under bearing drag, default 1.2 s). `SpoolUpDuration` describes shaft rise, and `PressureDecayDuration` describes pipe venting during a reference throttle lift. V2 runs its timing calibrations within 0.01–10 seconds.
+
+The Blueprint getter and blow-off event signatures stay the same. In V2, `GetTurboPressure` reports manifold gauge pressure in bar, so instrument and audio thresholds may need adjustment. `StaticIntakeRestriction` and anti-lag are Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
+
 ## Videos
 
 - [Installation (YouTube)](https://youtu.be/Ajve3ndHV04) · [Bilibili](https://www.bilibili.com/video/BV1SxJkzPEcA)

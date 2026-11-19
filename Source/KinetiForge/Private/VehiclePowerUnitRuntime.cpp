@@ -4,9 +4,16 @@
 
 bool FVehiclePowerUnitRuntime::Initialize()
 {
+	RatedTurboTorque.Reset();
 	// reset rev-limiter
 	EngineState.RevLimiterTimer = EngineParameters.RevLimiterTime;
 	return FVehicleGearboxSolver::CalculateGearRatios(GearboxConfig, ForwardGearRatios, ReverseGearRatios);
+}
+
+void FVehiclePowerUnitRuntime::SetRatedTurboTorque(TOptional<float> InTorque, const FVehicleTurboV2Calibration& Calibration)
+{
+	RatedTurboTorque = InTorque;
+	if (InTorque.IsSet()) EngineState.TurboV2.Calibration = Calibration;
 }
 
 bool FVehiclePowerUnitRuntime::ShiftToGear(int32 TargetGear, bool bImmediate)
@@ -57,6 +64,18 @@ void FVehiclePowerUnitRuntime::UpdateClutchFromOutputShaft(float DeltaTime, floa
 	Input.ReflectedDriveShaftStiffness = Reflection.ReflectedDriveShaftStiffness;
 	Input.EngineAngularVelocity = EngineState.EngineAngularVelocity;
 	Input.EngineInertia = EngineParameters.EngineInertia;
-	Input.EngineMaxTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig);
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	{
+		if (!RatedTurboTorque.IsSet())
+		{
+			RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig, TorqueLUT,
+				EngineState.TurboV2.Calibration);
+		}
+		Input.EngineMaxTorque = RatedTurboTorque.GetValue();
+	}
+	else
+	{
+		Input.EngineMaxTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig);
+	}
 	FVehicleClutchSolver::Update(ClutchConfig, ClutchState, Input);
 }

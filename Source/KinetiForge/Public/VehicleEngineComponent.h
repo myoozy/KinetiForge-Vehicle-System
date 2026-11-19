@@ -196,5 +196,8 @@ public:
 
 private:
 	void SubmitRuntimeSettings();
+	float GetRatedTurboTorque() const;
+	mutable FVehicleTurboV2Calibration RatedTurboCalibration;
+	mutable TOptional<float> RatedTurboTorque;
 	float RequestedP1MotorTorque = 0.f; // Game-thread command value; a delayed result must not undo a setter.
 };

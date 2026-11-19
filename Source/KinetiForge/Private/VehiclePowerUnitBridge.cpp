@@ -110,6 +110,7 @@ void FVehiclePowerUnitBridge::ConsumeInputs()
 		Runtime.TurboConfig = EngineSettings->TurboConfig;
 		Runtime.ExhaustConfig = EngineSettings->ExhaustConfig;
 		Runtime.TorqueLUT = MoveTemp(EngineSettings->TorqueLUT);
+		Runtime.SetRatedTurboTorque(EngineSettings->RatedTurboTorque, EngineSettings->TurboCalibration);
 	}
 	if (bApplyClutchSettings) Runtime.ClutchConfig = ClutchSettings;
 	if (bApplyGearboxSettings)
