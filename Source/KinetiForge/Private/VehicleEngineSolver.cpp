@@ -104,10 +104,10 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 				Turbo.bActive = true;
 			}
 			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
-			const float AntiLagTarget = VehicleTurboV2::UpdateAntiLag(TurboConfig, State, AbsolutRPM, DeltaTime);
-			State.bIsAntiLagTriggered = AntiLagTarget > 0.f;
+			const auto AntiLag = VehicleTurboV2::UpdateAntiLag(TurboConfig, State, AbsolutRPM, DeltaTime);
+			State.bIsAntiLagTriggered = AntiLag.TargetRotor > 0.f;
 			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
-				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLagTarget);
+				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLag);
 			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
 			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
 			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);

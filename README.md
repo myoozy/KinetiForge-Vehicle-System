@@ -40,6 +40,8 @@ The Blueprint getter and blow-off event signatures stay the same. In V2, `GetTur
 
 V2 uses the existing anti-lag settings. It arms above `AntiLagMinRPM` with boost and pedal at or above `AntiLagArmingThrottle` (default 50%). It adds exhaust drive when pedal is at or below `AntiLagActivationThrottle` (default 10%), within `AntiLagMaxDuration` of the last qualifying load sample (default 1 s). Both pedal settings use values from 0 to 1. Set the activation threshold below the arming threshold. `AntiLagTargetPressureRatio` requests the shaft speed associated with that fraction of target boost at the reference full-throttle condition. The request is capped at the shaft speed reached under load. The manifold can still go into vacuum on lift. Spark cut cancels anti-lag.
 
+With V2 anti-lag enabled, two advanced settings tune how the turbine responds. `AntiLagRotorSpeedDeficitForFullDrive` defaults to 0.15, so the controller requests full drive when the rotor falls 15 percentage points of reference speed below its target. `AntiLagMaxTurbineDriveRatio` defaults to 2.0 and caps extra drive at twice the reference bearing and compressor losses before the airflow and wastegate limits apply. A drive ratio of zero disables anti-lag drive.
+
 When Legacy is retired, drop the V2 suffix from the turbo model and solver names. Migrate serialized settings and Blueprint references to the remaining model.
 
 ## Videos

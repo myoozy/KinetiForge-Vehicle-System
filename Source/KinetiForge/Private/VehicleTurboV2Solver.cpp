@@ -11,10 +11,6 @@ namespace
 	constexpr float MinimumTime = 0.01f;
 	constexpr float MaximumTime = 10.f;
 	constexpr float MaxSubstep = 1.f / 480.f;
-	// The controller reaches full demand at this shaft-speed deficit and caps
-	// its drive relative to reference shaft losses.
-	constexpr float AntiLagSpeedBand = 0.15f;
-	constexpr float AntiLagDriveScale = 2.f;
 
 	float SafeRange(float Value, float Default, float Min, float Max)
 	{
@@ -44,7 +40,7 @@ namespace
 	};
 
 	FRates Rates(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float Rotor,
-		float ChargeBoost, bool bCombustion, bool bBOVOpen, float AntiLagTargetRotor = 0.f)
+		float ChargeBoost, bool bCombustion, bool bBOVOpen, const FAntiLagCommand& AntiLag = {})
 	{
 		const float CylinderFlow = AirPath(C, RPM, Throttle, ChargeBoost).CylinderFlow;
 		const float CompressorHead = C.CompressorHead * FMath::Square(Rotor);
@@ -61,8 +57,8 @@ namespace
 		// A bounded exhaust-energy request tapers as the shaft approaches the target.
 		// At closed throttle the remaining airflow limits how much energy can be delivered.
 		const float AntiLagExhaust = FMath::Min(1.f, 4.f * CylinderFlow / C.ReferenceFlow)
-			* FMath::Clamp((AntiLagTargetRotor - Rotor) / AntiLagSpeedBand, 0.f, 1.f);
-		const float AntiLagDrive = AntiLagDriveScale * (C.BearingDrag + C.ReferenceCompressorDrag) * AntiLagExhaust;
+			* FMath::Clamp((AntiLag.TargetRotor - Rotor) / AntiLag.SpeedDeficitForFullDrive, 0.f, 1.f);
+		const float AntiLagDrive = AntiLag.MaxTurbineDrive * AntiLagExhaust;
 		const float TurbineDrive = (Availability * ExhaustEnergy * DriveAtSpeed + AntiLagDrive) / (1.f + ExcessBoost / WastegateBand);
 		const float BearingDrag = C.BearingDrag * Rotor;
 		const float CompressorDrag = C.CompressorDrag * CompressorFlow * ChargeBoost / FMath::Max(0.1f, Rotor);
@@ -92,18 +88,20 @@ namespace
 	}
 }
 
-float UpdateAntiLag(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& State, float RPM, float DeltaTime)
+FAntiLagCommand UpdateAntiLag(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& State, float RPM, float DeltaTime)
 {
 	auto& Turbo = State.TurboV2;
 	const auto& C = Turbo.Calibration;
 	const float TargetRatio = SafeRange(Config.AntiLagTargetPressureRatio, 0.f, 0.f, 1.f);
 	const float MaxDuration = Config.AntiLagMaxDuration;
-	if (!Config.bEnableAntiLag || TargetRatio <= SMALL_NUMBER || State.OperationMode != EVehicleEngineOperationMode::On
+	const float MaxDriveRatio = SafeRange(Config.AntiLagMaxTurbineDriveRatio, 0.f, 0.f, 4.f);
+	if (!Config.bEnableAntiLag || TargetRatio <= SMALL_NUMBER || MaxDriveRatio <= 0.f
+		|| State.OperationMode != EVehicleEngineOperationMode::On
 		|| !FMath::IsFinite(MaxDuration) || MaxDuration <= 0.f
 		|| !State.bSpark || RPM <= SafeRange(Config.AntiLagMinRPM, 2000.f, 0.f, 100000.f))
 	{
 		Turbo.AntiLagTimeRemaining = 0.f;
-		return 0.f;
+		return {};
 	}
 	const float ArmingThrottle = SafeRange(Config.AntiLagArmingThrottle, 1.f, 0.f, 1.f);
 	if (State.bFuelInjection && State.RawThrottleInput >= ArmingThrottle)
@@ -111,33 +109,34 @@ float UpdateAntiLag(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimSt
 		const float ArmingBoost = FMath::Min(0.02f, 0.05f * C.TargetBoost);
 		Turbo.AntiLagTimeRemaining = Turbo.ChargeBoost > ArmingBoost ? MaxDuration : 0.f;
 		Turbo.AntiLagArmedRotor = Turbo.Rotor;
-		return 0.f;
+		return {};
 	}
 
 	const float ActivationThrottle = SafeRange(Config.AntiLagActivationThrottle, 0.f, 0.f, ArmingThrottle);
 	const float TimeRemaining = FMath::Min(Turbo.AntiLagTimeRemaining, MaxDuration);
 	const bool bRequested = TimeRemaining > 0.f && State.RawThrottleInput <= ActivationThrottle;
 	Turbo.AntiLagTimeRemaining = FMath::Max(0.f, TimeRemaining - DeltaTime);
-	if (!bRequested) return 0.f;
+	if (!bRequested) return {};
 
 	// Convert the requested boost at full airflow to compressor head and shaft speed.
 	const float TargetBoost = C.TargetBoost * TargetRatio;
 	const float CylinderFlow = AirPath(C, C.FullRPM, 1.f, TargetBoost).CylinderFlow;
 	const float TargetRotor = FMath::Sqrt((TargetBoost + CylinderFlow / C.CompressorConductance) / C.CompressorHead);
 	// Preserve the shaft speed already earned under load, especially on an early lift.
-	return FMath::Min(TargetRotor, Turbo.AntiLagArmedRotor);
+	const float SpeedDeficit = SafeRange(Config.AntiLagRotorSpeedDeficitForFullDrive, 0.15f, 0.05f, 1.f);
+	return {FMath::Min(TargetRotor, Turbo.AntiLagArmedRotor), SpeedDeficit,
+		MaxDriveRatio * (C.BearingDrag + C.ReferenceCompressorDrag)};
 }
 
 void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, float RPM, float Throttle,
-	bool bCombustion, float DeltaTime, bool& bBOVOpen, bool& bBOVEvent, float AntiLagTargetRotor)
+	bool bCombustion, float DeltaTime, bool& bBOVOpen, bool& bBOVEvent, const FAntiLagCommand& AntiLag)
 {
 	State.AntiLagExhaust = 0.f;
 	if (DeltaTime <= 0.f) return;
 	RPM = FMath::Clamp(RPM, 0.f, 4.f * C.FullRPM);
 	const float ValveConductance = Throttle < 0.1f ? C.ValveConductance : 0.f;
 	const float PressureRate = (C.CompressorConductance + RPM / C.FullRPM + ValveConductance) / C.PipeCapacity;
-	const float AntiLagRate = AntiLagTargetRotor > 0.f
-		? AntiLagDriveScale * (C.BearingDrag + C.ReferenceCompressorDrag) / AntiLagSpeedBand : 0.f;
+	const float AntiLagRate = AntiLag.MaxTurbineDrive / AntiLag.SpeedDeficitForFullDrive;
 	const float ShaftRate = C.BearingDrag + C.TurbineGain + AntiLagRate;
 	const float StepLimit = FMath::Min(C.MaximumSubstep, 0.15f / FMath::Max(PressureRate, ShaftRate));
 	const int32 NumSteps = FMath::Max(1, FMath::CeilToInt(DeltaTime / StepLimit));
@@ -154,10 +153,10 @@ void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, f
 
 		// Midpoint integration. The pressure floor supplies ambient makeup air,
 		// so a stationary compressor preserves the naturally aspirated baseline.
-		const FRates Start = Rates(C, RPM, Throttle, State.Rotor, State.ChargeBoost, bCombustion, bBOVOpen, AntiLagTargetRotor);
+		const FRates Start = Rates(C, RPM, Throttle, State.Rotor, State.ChargeBoost, bCombustion, bBOVOpen, AntiLag);
 		const float HalfRotor = FMath::Max(0.f, State.Rotor + 0.5f * Step * Start.ShaftAcceleration);
 		const float HalfBoost = FMath::Max(0.f, State.ChargeBoost + 0.5f * Step * Start.BoostRate);
-		const FRates Middle = Rates(C, RPM, Throttle, HalfRotor, HalfBoost, bCombustion, bBOVOpen, AntiLagTargetRotor);
+		const FRates Middle = Rates(C, RPM, Throttle, HalfRotor, HalfBoost, bCombustion, bBOVOpen, AntiLag);
 		State.Rotor = FMath::Max(0.f, State.Rotor + Step * Middle.ShaftAcceleration);
 		State.ChargeBoost = FMath::Max(0.f, State.ChargeBoost + Step * Middle.BoostRate);
 		State.AntiLagExhaust += Middle.AntiLagExhaust;

@@ -250,6 +250,27 @@ bool FVehicleTurboV2AntiLagTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The higher activation threshold engages ALS at 15% pedal"), Enabled.bIsAntiLagTriggered);
 	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.15f);
 	TestFalse(TEXT("ALS expires with the configured shorter duration"), Enabled.bIsAntiLagTriggered);
+
+	const auto RotorAfterLift = [](float SpeedDeficit, float DriveRatio)
+	{
+		TStrongObjectPtr<UVehicleEngineComponent> Engine(NewObject<UVehicleEngineComponent>());
+		Configure(*Engine);
+		auto Config = Engine->GetTurboConfig();
+		Config.TurboModel = EVehicleTurboModel::V2;
+		Config.bEnableAntiLag = true;
+		Config.AntiLagRotorSpeedDeficitForFullDrive = SpeedDeficit;
+		Config.AntiLagMaxTurbineDriveRatio = DriveRatio;
+		Engine->SetTurboConfig(Config);
+		WarmBoost(*Engine, Dt);
+		for (int32 Step = 0; Step < 24; ++Step) DynoStep(*Engine, Dt, 0.f);
+		return Engine->GetEngineState().TurboV2.Rotor;
+	};
+	TestTrue(TEXT("A smaller speed deficit retains more shaft speed at the same maximum drive"),
+		RotorAfterLift(0.05f, 2.f) > RotorAfterLift(0.30f, 2.f));
+	TestTrue(TEXT("A higher drive limit retains more shaft speed at the same speed deficit"),
+		RotorAfterLift(0.15f, 4.f) > RotorAfterLift(0.15f, 1.f));
+	TestTrue(TEXT("Zero maximum drive behaves like disabled anti-lag"),
+		FMath::IsNearlyEqual(RotorAfterLift(0.15f, 0.f), Disabled.TurboV2.Rotor));
 	return true;
 }
 

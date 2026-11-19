@@ -116,8 +116,8 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float FullBoostRPM = 3500.f;
 
 	/**
-	* Time in seconds for the rotor to complete about 95% of the reference rise.
-	* The reported pressure follows the rotor with its own smoothing.
+	* Time in seconds for the rotor to complete about 95% of its reference rise at full throttle.
+	* In V2, charge pressure also depends on airflow and PressureBuildDuration.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
 	float SpoolUpDuration = 0.5f;
@@ -155,12 +155,12 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup")
 	EVehicleTurboModel TurboModel = EVehicleTurboModel::Legacy;
 
-	/** V2 pipe pressure response in seconds at fixed rotor speed. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
+	/** Time in seconds for charge-pipe pressure to complete about 95% of a reference rise at fixed rotor speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
 	float PressureBuildDuration = 0.1f;
 
-	/** V2 time in seconds to lose 95% of shaft speed under bearing drag alone. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
+	/** Time in seconds for the rotor to lose 95% of its starting speed under bearing drag alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
 	float RotorCoastDuration = 1.2f;
 
 	/** Time in seconds after the last qualifying load sample during which anti-lag may operate. Zero disables it. */
@@ -174,6 +174,20 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	/** Maximum accelerator position to activate an armed anti-lag system. From 0 to 1, limited by the arming position. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
 	float AntiLagActivationThrottle = 0.10f;
+
+	/**
+	 * How far shaft speed must fall below the anti-lag target to request full drive.
+	 * 0.15 means 15 percentage points of reference shaft speed. Smaller values bring in full drive sooner.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Anti-Lag Speed Deficit for Full Drive", ClampMin = "0.05", ClampMax = "1.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
+	float AntiLagRotorSpeedDeficitForFullDrive = 0.15f;
+
+	/**
+	 * Maximum extra turbine drive as a multiple of reference bearing and compressor losses.
+	 * 2.0 allows up to twice those losses before airflow and wastegate limits. Zero disables anti-lag drive.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Anti-Lag Maximum Turbine Drive Ratio", ClampMin = "0.0", ClampMax = "4.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
+	float AntiLagMaxTurbineDriveRatio = 2.f;
 };
 
 /** Native V2 cache. Blueprint and asset serialization use the config above. */
