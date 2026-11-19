@@ -38,6 +38,8 @@ Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2
 
 In V2, `MaxBoostPressure` sets the charge-pipe boost target in bar. The wastegate uses predicted airflow at that target to limit turbine drive as the rotor approaches the speed needed to sustain it. Stored air and shaft inertia can still cause short overshoot during a transient.
 
+`SpoolStartRPM` is where engine exhaust begins driving the turbine in V2. Boost can build progressively between that point and `FullBoostRPM`, the full-throttle reference for sustained boost. The pressure reached during a pull depends on how long the turbo has had to spool and fill the charge pipe.
+
 Use `GetIntakeManifoldPressure` for signed gauge pressure after the throttle and `GetTurboChargePressure` for gauge pressure before the throttle. Both report bar. `GetTurboPressure` retains its Blueprint signature and reports manifold pressure in V2. Legacy still provides its historical pressure estimate, and its charge-pipe getter returns the positive part of that estimate. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
 
 V2 uses `StaticIntakeRestriction` as the reference manifold gauge pressure with no boost and the throttle fully closed at the engine's own `EngineIdleRPM`. It uses `FullBoostRPM` for this reference if idle RPM is unset. Vacuum may deepen at higher RPM. The modeled throttle pressure drop falls to zero at full opening. Airflow uses actual RPM even beyond `FullBoostRPM`.

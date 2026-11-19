@@ -231,6 +231,50 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboSweepTest, "KinetiForge.Engine.Tur
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAirPathTest, "KinetiForge.Engine.TurboV2.AirPath",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboLaunchBoostTest, "KinetiForge.Engine.TurboV2.LaunchBoost",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboLaunchBoostTest::RunTest(const FString& Parameters)
+{
+	FVehicleEngineTurboConfig Config;
+	Config.SpoolStartRPM = 1600.f;
+	Config.FullBoostRPM = 4000.f;
+	Config.MaxBoostPressure = 1.5f;
+	Config.SpoolUpDuration = 0.8f;
+	FVehicleTurboV2State State;
+	const auto& C = VehicleTurboV2::Calibrate(Config, 850.f, State.Calibration);
+	bool bValveOpen = false;
+	bool bValveEvent = false;
+
+	VehicleTurboV2::Advance(C, State, 1400.f, 1.f, true, 0.5f, bValveOpen, bValveEvent);
+	TestEqual(TEXT("At full throttle below spool start there is no drive-induced boost"), State.ChargeBoost, 0.f);
+
+	constexpr int32 StepsPerSample = 45;
+	constexpr int32 SampleCount = 4;
+	constexpr float Step = 1.f / 120.f;
+	float PreviousBoost = State.ChargeBoost;
+	for (int32 Index = 1; Index <= StepsPerSample * SampleCount; ++Index)
+	{
+		const float RPM = FMath::Lerp(C.StartRPM, C.FullRPM, static_cast<float>(Index) / (StepsPerSample * SampleCount));
+		VehicleTurboV2::Advance(C, State, RPM, 1.f, true, Step, bValveOpen, bValveEvent);
+		if (Index % StepsPerSample != 0) continue;
+		AddInfo(FString::Printf(TEXT("Launch at %.0f RPM: shaft %.3f, charge %.4f bar"),
+			RPM, State.Rotor, State.ChargeBoost));
+		TestTrue(TEXT("Boost progressively builds through the full-throttle launch"), State.ChargeBoost > PreviousBoost);
+		if (Index == StepsPerSample * SampleCount / 2)
+		{
+			TestTrue(TEXT("Halfway to full-boost RPM the launch has measurable boost"), State.ChargeBoost > 0.03f);
+		}
+		PreviousBoost = State.ChargeBoost;
+	}
+
+	VehicleTurboV2::Advance(C, State, C.FullRPM, 1.f, true, 2.f, bValveOpen, bValveEvent);
+	TestTrue(TEXT("Sustained full throttle reaches the configured boost target"),
+		FMath::IsNearlyEqual(State.ChargeBoost, C.TargetBoost, 0.01f));
+	TestFalse(TEXT("The blow-off valve stays closed throughout the launch"), bValveOpen || bValveEvent);
+	return true;
+}
+
 bool FVehicleTurboAirPathTest::RunTest(const FString& Parameters)
 {
 	FVehicleEngineTurboConfig Config;

@@ -25,7 +25,7 @@ namespace
 	struct FAirPath
 	{
 		float ManifoldBar;
-		float CylinderFlow;
+		float CylinderConductance;
 	};
 
 	FAirPath AirPath(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float ChargeBoost)
@@ -39,13 +39,15 @@ namespace
 		const float OpenFraction = 1.f - VacuumFraction;
 		const double Inlet = static_cast<double>(C.IntakeReferenceRPM) * OpenFraction;
 		const double Outlet = static_cast<double>(RPM) * VacuumFraction;
-		const float ManifoldBar = PipeBar * static_cast<float>(Inlet / (Inlet + Outlet));
-		return {ManifoldBar, EngineConductance * ManifoldBar};
+		const float ThrottleTransmission = static_cast<float>(Inlet / (Inlet + Outlet));
+		return {PipeBar * ThrottleTransmission, EngineConductance * ThrottleTransmission};
 	}
 
-	float CompressorFlowAt(const FVehicleTurboV2Calibration& C, float Rotor, float ChargeBoost)
+	float CompressorFlowAboveAmbient(const FVehicleTurboV2Calibration& C, float AmbientFlow, float RotorHead, float ChargeBoost)
 	{
-		return C.CompressorConductance * FMath::Max(0.f, C.CompressorHead * FMath::Square(Rotor) - ChargeBoost);
+		// The engine already draws ambient air through the intake at zero boost. Shaft head
+		// adds flow above that baseline, and backpressure can reduce flow down to zero.
+		return FMath::Max(-AmbientFlow, C.CompressorConductance * (RotorHead - ChargeBoost));
 	}
 
 	bool ShouldOpenBlowOffValve(const FVehicleTurboV2Calibration& C, const FVehicleTurboV2State& State,
@@ -53,7 +55,9 @@ namespace
 	{
 		if (Throttle >= State.ThrottleBeforeLift || State.ChargeBoost <= KINDA_SMALL_NUMBER || C.ValveConductance <= 0.f) return false;
 		const FAirPath Current = AirPath(C, RPM, Throttle, State.ChargeBoost);
-		if (CompressorFlowAt(C, State.Rotor, State.ChargeBoost) <= Current.CylinderFlow) return false;
+		const float RotorHead = C.CompressorHead * FMath::Square(State.Rotor);
+		const float AddedCompressorFlow = CompressorFlowAboveAmbient(C, Current.CylinderConductance * AmbientBar, RotorHead, State.ChargeBoost);
+		if (AddedCompressorFlow <= Current.CylinderConductance * State.ChargeBoost) return false;
 
 		const float PressureBeforeLift = AirPath(C, RPM, State.ThrottleBeforeLift, State.ChargeBoost).ManifoldBar;
 		// Use the calibrated idle vacuum as the reference valve preload. Evaluate both throttle positions
@@ -64,8 +68,9 @@ namespace
 	float RotorForBalancedFlow(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float ChargeBoost,
 		float ValveConductance = 0.f)
 	{
-		const float OutletFlow = AirPath(C, RPM, Throttle, ChargeBoost).CylinderFlow + ValveConductance * ChargeBoost;
-		return FMath::Sqrt((ChargeBoost + OutletFlow / C.CompressorConductance) / C.CompressorHead);
+		const float CylinderConductance = AirPath(C, RPM, Throttle, ChargeBoost).CylinderConductance;
+		const float AddedOutletFlow = (CylinderConductance + ValveConductance) * ChargeBoost;
+		return FMath::Sqrt((ChargeBoost + AddedOutletFlow / C.CompressorConductance) / C.CompressorHead);
 	}
 
 	struct FRates
@@ -78,12 +83,16 @@ namespace
 	FRates Rates(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float Rotor,
 		float ChargeBoost, bool bCombustion, bool bBOVOpen, float WastegateRotorTarget, const FAntiLagCommand& AntiLag = {})
 	{
-		const float CylinderFlow = AirPath(C, RPM, Throttle, ChargeBoost).CylinderFlow;
-		const float CompressorFlow = CompressorFlowAt(C, Rotor, ChargeBoost);
+		const float CylinderConductance = AirPath(C, RPM, Throttle, ChargeBoost).CylinderConductance;
+		const float AmbientFlow = CylinderConductance * AmbientBar;
+		const float AddedCylinderFlow = CylinderConductance * ChargeBoost;
+		const float RotorHead = C.CompressorHead * FMath::Square(Rotor);
+		const float AddedCompressorFlow = CompressorFlowAboveAmbient(C, AmbientFlow, RotorHead, ChargeBoost);
+		const float CompressorFlow = AmbientFlow + AddedCompressorFlow;
 		const float ValveFlow = bBOVOpen ? C.ValveConductance * ChargeBoost : 0.f;
 
 		const float Availability = FMath::Clamp((RPM - C.StartRPM) / (C.FullRPM - C.StartRPM), 0.f, 1.f);
-		const float RelativeAirflow = CylinderFlow / C.ReferenceFlow;
+		const float RelativeAirflow = (AmbientFlow + AddedCylinderFlow) / C.ReferenceFlow;
 		// This estimates combustion drive. Motored exhaust flow still moves through the air path.
 		const float CombustionDrive = bCombustion ? RelativeAirflow : 0.f;
 		const float DriveAtSpeed = C.BearingDrag + C.ReferenceCompressorDrag
@@ -94,8 +103,9 @@ namespace
 			* FMath::Clamp((AntiLag.TargetRotor - Rotor) / AntiLag.SpeedDeficitForFullDrive, 0.f, 1.f);
 		const float AntiLagDrive = AntiLag.MaxTurbineDrive * AntiLagExhaust;
 		const float BearingDrag = C.BearingDrag * Rotor;
-		// Flow vanishes at least quadratically as speed goes to zero, so power / speed tends to zero.
-		const float CompressorDrag = Rotor > 0.f ? C.CompressorDrag * CompressorFlow * ChargeBoost / Rotor : 0.f;
+		// The shaft only does compression work against pressure it can produce.
+		const float CompressorDrag = Rotor > 0.f
+			? C.CompressorDrag * CompressorFlow * FMath::Min(ChargeBoost, RotorHead) / Rotor : 0.f;
 		const float ShaftLoss = BearingDrag + CompressorDrag;
 		const float AvailableDrive = Availability * CombustionDrive * DriveAtSpeed + AntiLagDrive;
 		// Divert enough exhaust to approach the flow-balanced speed over a solver substep.
@@ -104,7 +114,7 @@ namespace
 		const float TurbineDrive = FMath::Clamp(DriveForTarget, 0.f, AvailableDrive);
 
 		return {TurbineDrive - ShaftLoss,
-			(CompressorFlow - CylinderFlow - ValveFlow) / C.PipeCapacity, AntiLagExhaust};
+			(AddedCompressorFlow - AddedCylinderFlow - ValveFlow) / C.PipeCapacity, AntiLagExhaust};
 	}
 
 	template <typename MeasureType>
@@ -179,7 +189,7 @@ void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, f
 	State.PreviousThrottle = Throttle;
 
 	const float ValveConductance = bBOVOpen ? C.ValveConductance : 0.f;
-	const float CylinderConductance = AirPath(C, RPM, Throttle, 0.f).CylinderFlow / AmbientBar;
+	const float CylinderConductance = AirPath(C, RPM, Throttle, 0.f).CylinderConductance;
 	const float PressureRate = (C.CompressorConductance + CylinderConductance + ValveConductance) / C.PipeCapacity;
 	const float AntiLagRate = AntiLag.MaxTurbineDrive / AntiLag.SpeedDeficitForFullDrive;
 	const float ShaftRate = C.BearingDrag + C.TurbineGain + AntiLagRate;
@@ -232,15 +242,15 @@ const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Con
 	C.IntakeReferenceRPM = IntakeReferenceRPM;
 	C.ClosedThrottleVacuumFraction = ClosedThrottleVacuumFraction;
 	C.MaximumSubstep = FMath::Min(MaxSubstep, FMath::Min(FMath::Min(Rise, Fill), FMath::Min(Vent, Coast)) / 16.f);
-	C.ReferenceFlow = AirPath(C, FullRPM, 1.f, TargetBoost).CylinderFlow;
-	// The reference boost and response times do not identify a compressor map. Assume this
-	// extra shutoff head at reference shaft speed, then fit conductance at the reference flow.
+	const float EngineConductance = AirPath(C, FullRPM, 1.f, TargetBoost).CylinderConductance;
+	C.ReferenceFlow = EngineConductance * (AmbientBar + TargetBoost);
+	// The reference settings do not identify a compressor map. Keep an assumed shaft head
+	// margin, then match the flow added above ambient at the full-boost reference point.
 	constexpr float MinimumCompressorHeadroomBar = 0.35f;
 	constexpr float CompressorHeadroomToTargetRatio = 0.4f;
 	const float Headroom = FMath::Max(MinimumCompressorHeadroomBar, CompressorHeadroomToTargetRatio * TargetBoost);
 	C.CompressorHead = TargetBoost + Headroom;
-	C.CompressorConductance = C.ReferenceFlow / Headroom;
-	const float EngineConductance = C.ReferenceFlow / (AmbientBar + TargetBoost);
+	C.CompressorConductance = EngineConductance * FMath::Max(TargetBoost, SMALL_NUMBER) / Headroom;
 	C.PipeCapacity = (C.CompressorConductance + EngineConductance) * Fill / Log20;
 	C.ValveConductance = C.PipeCapacity * Log20 / Vent;
 	C.BearingDrag = Log20 / Coast;

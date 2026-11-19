@@ -548,8 +548,9 @@ namespace
 					FMath::IsNearlyEqual(Car.RatedClutchTorque, ExpectedCapacity, 0.1f));
 				if (!bCompareAntiLag && Index == 1)
 				{
-					Test->TestTrue(TEXT("V2 releases charge pressure while retaining shaft speed"),
-						Car.AfterLiftPressure < Car.BeforeLiftPressure && Car.AfterLiftSpool > (Profile.bTCR ? 0.25f : 0.05f));
+					Test->TestTrue(TEXT("V2 sheds a larger fraction of charge pressure than shaft speed on lift"),
+						Car.AfterLiftPressure < Car.BeforeLiftPressure
+						&& Car.AfterLiftSpool * Car.BeforeLiftPressure > Car.BeforeLiftSpool * Car.AfterLiftPressure);
 					Test->TestTrue(TEXT("V2 loses boost during shift spark cut"), Car.CutPressure < Car.BeforeShiftPressure);
 				}
 			}
