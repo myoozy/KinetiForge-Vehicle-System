@@ -135,23 +135,21 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float BoostEfficiency = 0.7f;
 
-	/**
-	* Enables Anti-Lag System (bang-bang) to keep turbo spooled off-throttle.
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (EditCondition = "TurboModel == EVehicleTurboModel::Legacy", EditConditionHides))
+	/** Enables anti-lag to preserve turbo speed briefly after the driver lifts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup")
 	bool bEnableAntiLag = false;
 
 	/**
 	* minimum rpm to trigger anti-lag system
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", EditCondition = "TurboModel == EVehicleTurboModel::Legacy", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
 	float AntiLagMinRPM = 2000.f;
 
 	/**
-	* When antilag is activated, attempt to maintain a proportion of the maximum boost value. 
-	* e.g. MaxBoostPressure = 1.0bar, AntiLagTargetPressureRatio = 0.8, then anti-lag system will keep the target pressure at 0.8bar.
+	* Fraction of target boost used to request a shaft speed during anti-lag.
+	* In V2, this refers to boost at the reference full-throttle condition.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", EditCondition = "TurboModel == EVehicleTurboModel::Legacy", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
 	float AntiLagTargetPressureRatio = 0.9f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup")
@@ -193,6 +191,9 @@ struct FVehicleTurboV2State
 	FVehicleTurboV2Calibration Calibration;
 	float Rotor = 0.f;
 	float ChargeBoost = 0.f;
+	float AntiLagTimeRemaining = 0.f;
+	float AntiLagArmedRotor = 0.f;
+	float AntiLagExhaust = 0.f;
 	bool bActive = false;
 };
 

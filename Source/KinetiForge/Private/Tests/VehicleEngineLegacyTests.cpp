@@ -186,6 +186,56 @@ bool FVehicleEngineLegacySemanticsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboV2AntiLagTest, "KinetiForge.Engine.TurboV2.AntiLag",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboV2AntiLagTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleEngineLegacyBench;
+	constexpr float Dt = 1.f / 120.f;
+	TStrongObjectPtr<UVehicleEngineComponent> On(NewObject<UVehicleEngineComponent>());
+	TStrongObjectPtr<UVehicleEngineComponent> Off(NewObject<UVehicleEngineComponent>());
+	Configure(*On);
+	Configure(*Off);
+	auto Turbo = On->GetTurboConfig();
+	Turbo.TurboModel = EVehicleTurboModel::V2;
+	Off->SetTurboConfig(Turbo);
+	Turbo.bEnableAntiLag = true;
+	On->SetTurboConfig(Turbo);
+
+	DynoStep(*On, Dt, 0.f);
+	TestFalse(TEXT("Closed pedal without prior load does not activate ALS"), On->GetEngineState().bIsAntiLagTriggered);
+	WarmBoost(*On, Dt);
+	WarmBoost(*Off, Dt);
+	for (int32 Step = 0; Step < 24; ++Step)
+	{
+		DynoStep(*On, Dt, 0.f);
+		DynoStep(*Off, Dt, 0.f);
+	}
+	const auto& Enabled = On->GetEngineState();
+	const auto& Disabled = Off->GetEngineState();
+	TestTrue(TEXT("ALS drives the shaft and the BOV can open"), Enabled.bIsAntiLagTriggered
+		&& Enabled.TurboV2.AntiLagExhaust > 0.f && Enabled.bIsTurboBlowingOff);
+	TestTrue(TEXT("ALS retains shaft speed while the manifold goes into vacuum"),
+		Enabled.TurboSpool > Disabled.TurboSpool + 0.1f && Enabled.TurboPressure < 0.f);
+	TestTrue(TEXT("ALS increases exhaust heat without injecting into the cylinders or adding crank torque"),
+		Enabled.ExhaustHeat > Disabled.ExhaustHeat && !Enabled.bFuelInjection
+		&& FMath::IsNearlyEqual(Enabled.EffectiveTorque, Disabled.EffectiveTorque, 0.01f));
+
+	DynoStep(*On, Dt, 0.f, true);
+	TestTrue(TEXT("Spark cut interrupts an active ALS request"),
+		!Enabled.bIsAntiLagTriggered && Enabled.TurboV2.AntiLagExhaust == 0.f);
+	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.f);
+	TestFalse(TEXT("Spark recovery requires a fresh loaded pull to rearm ALS"), Enabled.bIsAntiLagTriggered);
+
+	WarmBoost(*On, Dt);
+	for (int32 Step = 0; Step < 110; ++Step) DynoStep(*On, Dt, 0.f);
+	TestTrue(TEXT("A sustained lift keeps ALS available within its one-second window"), Enabled.bIsAntiLagTriggered);
+	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.f);
+	TestTrue(TEXT("A sustained lift expires ALS"), !Enabled.bIsAntiLagTriggered && Enabled.TurboV2.AntiLagExhaust == 0.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleEngineLegacyCaptureTest,
 	"KinetiForge.Engine.Legacy.Capture",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

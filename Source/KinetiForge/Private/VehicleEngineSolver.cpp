@@ -100,11 +100,14 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 				// Start a different model with bounded values from the current published state.
 				Turbo.Rotor = FMath::Clamp(State.TurboSpool, 0.f, 1.f);
 				Turbo.ChargeBoost = FMath::Clamp(State.TurboPressure, 0.f, Calibration.TargetBoost);
+				Turbo.AntiLagTimeRemaining = 0.f;
 				Turbo.bActive = true;
 			}
 			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
+			const float AntiLagTarget = VehicleTurboV2::UpdateAntiLag(TurboConfig, State, AbsolutRPM, DeltaTime);
+			State.bIsAntiLagTriggered = AntiLagTarget > 0.f;
 			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
-				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback);
+				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLagTarget);
 			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
 			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
 			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);
@@ -289,13 +292,14 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 	// if there is fuel injection, do the backfiring logic
 	if (State.bFuelInjection)
 	{
+		const bool bLegacyAntiLag = State.bIsAntiLagTriggered && !State.TurboV2.bActive;
 		// approximate fuel flow
-		float BaseFuelFlow = State.bIsAntiLagTriggered ?
+		float BaseFuelFlow = bLegacyAntiLag ?
 			State.TurboSpool * State.TurboSpool : NormalizedRPM * State.RealThrottle;
 
 		// if spark is off, or if anti-lag is on
 		// all the fuel will be sent to the exhaust
-		bool bAllInExhaust = !State.bSpark || State.bIsAntiLagTriggered;
+		bool bAllInExhaust = !State.bSpark || bLegacyAntiLag;
 
 		float UnburntFuel = bAllInExhaust ?
 			BaseFuelFlow : BaseFuelFlow * FMath::Max(0.f, 1.f - TargetLamda);
@@ -313,6 +317,11 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 	// get target exhaust heat
 	// high rpm & lot of throttle = heat
 	float TargetHeat = NormalizedRPM * State.RealThrottle;
+	if (State.TurboV2.bActive)
+	{
+		// ALS combustion contributes heat on the exhaust side without changing cylinder injection.
+		TargetHeat = FMath::Min(1.f, TargetHeat + State.TurboV2.AntiLagExhaust);
+	}
 
 	// get interp speed
 	float HeatInterpSpeed = TargetHeat > State.ExhaustHeat ?

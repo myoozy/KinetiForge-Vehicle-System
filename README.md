@@ -36,7 +36,9 @@ Class or property names may change between releases. Before opening an upgraded 
 
 Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2 (Experimental)` in **Turbo Config → Turbo Model** to try the new solver. The engine keeps its existing boost, RPM, and timing values. V2 adds `PressureBuildDuration` (pipe filling, default 0.1 s) and `RotorCoastDuration` (shaft slowdown under bearing drag, default 1.2 s). `SpoolUpDuration` describes shaft rise, and `PressureDecayDuration` describes pipe venting during a reference throttle lift. V2 runs its timing calibrations within 0.01–10 seconds.
 
-The Blueprint getter and blow-off event signatures stay the same. In V2, `GetTurboPressure` reports manifold gauge pressure in bar, so instrument and audio thresholds may need adjustment. `StaticIntakeRestriction` and anti-lag are Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
+The Blueprint getter and blow-off event signatures stay the same. In V2, `GetTurboPressure` reports manifold gauge pressure in bar, so instrument and audio thresholds may need adjustment. `StaticIntakeRestriction` is Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
+
+V2 uses the existing anti-lag settings. It arms above `AntiLagMinRPM` with boost and at least 50% pedal, then adds exhaust drive for up to one second after the last qualifying load sample when pedal is at or below 10%. `AntiLagTargetPressureRatio` requests the shaft speed associated with that fraction of target boost at the reference full-throttle condition. The request is capped at the shaft speed reached under load. The manifold can still go into vacuum on lift. Spark cut cancels anti-lag.
 
 ## Videos
 

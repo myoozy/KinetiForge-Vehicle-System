@@ -346,8 +346,12 @@ namespace
 		int32 SparkCutFrames = 0;
 		int32 RecoveryFrame = INDEX_NONE;
 		float BeforeLiftPressure = 0.f;
+		float BeforeLiftSpool = 0.f;
 		float AfterLiftPressure = 0.f;
 		float AfterLiftSpool = 0.f;
+		float PeakLiftSpool = 0.f;
+		float AfterLiftManifold = 0.f;
+		float ReapplyPressure = 0.f;
 		float BeforeShiftPressure = 0.f;
 		float CutPressure = 0.f;
 		float PeakClutchTorque = 0.f;
@@ -356,6 +360,8 @@ namespace
 		float PeakDrivenTireForce = 0.f;
 		float PeakWheelTorque = 0.f;
 		bool bSawBOV = false;
+		bool bSawAntiLagOnLift = false;
+		bool bSawAntiLagOnCut = false;
 	};
 
 	struct FTurboRoadRun
@@ -365,6 +371,7 @@ namespace
 		FAutomationTestBase* Test = nullptr;
 		FTurboRoadVehicle Vehicles[2];
 		int32 Frame = 0;
+		bool bCompareAntiLag = false;
 
 		~FTurboRoadRun()
 		{
@@ -415,23 +422,33 @@ namespace
 			}
 			if (Vehicle.LiftFrame == INDEX_NONE && Pressure > 0.2f && Engine.bSpark && Engine.bFuelInjection)
 			{
+				if (bCompareAntiLag && Engine.EngineRPM <= Vehicle.Engine->GetTurboConfig().AntiLagMinRPM) return;
 				Vehicle.LiftFrame = Frame;
 				Vehicle.BeforeLiftPressure = Pressure;
+				Vehicle.BeforeLiftSpool = Engine.TurboSpool;
 				Vehicle.Drive->InputThrottle(0.f, true);
 			}
 			if (Vehicle.LiftFrame != INDEX_NONE && Vehicle.ReapplyFrame == INDEX_NONE)
 			{
 				Vehicle.bSawBOV |= Engine.bIsTurboBlowingOff;
+				Vehicle.bSawAntiLagOnLift |= Engine.bIsAntiLagTriggered;
+				Vehicle.PeakLiftSpool = FMath::Max(Vehicle.PeakLiftSpool, Engine.TurboSpool);
 				if (Frame == Vehicle.LiftFrame + 12)
 				{
 					Vehicle.ReapplyFrame = Frame;
 					Vehicle.AfterLiftPressure = Pressure;
 					Vehicle.AfterLiftSpool = Engine.TurboSpool;
+					Vehicle.AfterLiftManifold = Engine.TurboPressure;
 					Vehicle.Drive->InputThrottle(1.f, true);
 				}
 			}
+			if (Vehicle.ReapplyFrame != INDEX_NONE && Frame == Vehicle.ReapplyFrame + 6)
+			{
+				Vehicle.ReapplyPressure = Pressure;
+			}
 			if (Vehicle.ReapplyFrame != INDEX_NONE && Vehicle.ShiftFrame == INDEX_NONE
-				&& Frame > Vehicle.ReapplyFrame + 3 && Pressure > FMath::Max(0.12f, Vehicle.AfterLiftPressure + 0.08f)
+				&& Frame >= Vehicle.ReapplyFrame + (bCompareAntiLag ? 6 : 4)
+				&& Pressure > FMath::Max(0.12f, Vehicle.AfterLiftPressure + 0.08f)
 				&& Engine.bSpark && Engine.bFuelInjection)
 			{
 				Vehicle.ShiftFrame = Frame;
@@ -444,6 +461,7 @@ namespace
 				if (Vehicle.Gearbox->GetShouldCutSpark() && !Engine.bSpark && Engine.bFuelInjection)
 				{
 					++Vehicle.SparkCutFrames;
+					Vehicle.bSawAntiLagOnCut |= Engine.bIsAntiLagTriggered;
 					Vehicle.CutPressure = Pressure;
 				}
 				if (Vehicle.RecoveryFrame == INDEX_NONE && Vehicle.Gearbox->GetCurrentGear() == 2 && Engine.bSpark && Engine.bFuelInjection)
@@ -481,14 +499,17 @@ namespace
 			{
 				const auto& Car = Vehicles[Index];
 				const auto Result = Car.Bridge->ReadResult();
-				const TCHAR* Model = Index == 0 ? TEXT("Legacy") : TEXT("V2");
+				const TCHAR* Model = bCompareAntiLag ? (Index == 0 ? TEXT("V2 ALS off") : TEXT("V2 ALS on"))
+					: (Index == 0 ? TEXT("Legacy") : TEXT("V2"));
 				const float Distance = FVector::Dist2D(Car.StartLocation, Car.Chassis->GetComponentLocation()) / 100.f;
 				Test->AddInfo(FString::Printf(TEXT("%s TCR: %.1f m travel, %.1f m/s peak, %d grounded frames; "
-					"lift %.3f -> %.3f bar, %.2f spool; shift %.3f -> %.3f bar over %d cut frames; "
+					"lift %.3f -> %.3f bar, %.2f -> %.2f spool, %.3f bar manifold; reapply %.3f bar after 100 ms; "
+					"shift %.3f -> %.3f bar over %d cut frames; "
 					"clutch %.1f Nm peak / %.1f Nm rated; wheel torque %.0f Nm, tire force %.0f N, height %.0f cm; "
 					"end %.0f RPM, gear %d, brake %.2f, handbrake %.2f (V2 charge pipe / Legacy pressure)"),
 					Model, Distance, Car.PeakSpeed, Car.GroundedFrames, Car.BeforeLiftPressure, Car.AfterLiftPressure,
-					Car.AfterLiftSpool, Car.BeforeShiftPressure, Car.CutPressure, Car.SparkCutFrames, Car.PeakClutchTorque,
+					Car.BeforeLiftSpool, Car.AfterLiftSpool, Car.AfterLiftManifold, Car.ReapplyPressure,
+					Car.BeforeShiftPressure, Car.CutPressure, Car.SparkCutFrames, Car.PeakClutchTorque,
 					Car.RatedClutchTorque, Car.PeakWheelTorque, Car.PeakDrivenTireForce, Car.Chassis->GetComponentLocation().Z,
 					Result.EngineState.EngineRPM, Car.Gearbox->GetCurrentGear(),
 					Result.InputValues.Final.Brake, Result.InputValues.Final.Handbrake));
@@ -502,12 +523,25 @@ namespace
 				const float ExpectedCapacity = Car.Engine->GetMaxEngineTorque() * Car.Drive->GetClutch()->GetConfig().Capacity;
 				Test->TestTrue(FString::Printf(TEXT("%s clutch uses the engine's reported torque rating"), Model),
 					FMath::IsNearlyEqual(Car.RatedClutchTorque, ExpectedCapacity, 0.1f));
-				if (Index == 1)
+				if (!bCompareAntiLag && Index == 1)
 				{
 					Test->TestTrue(TEXT("V2 releases charge pressure while retaining shaft speed"),
 					Car.AfterLiftPressure < Car.BeforeLiftPressure && Car.AfterLiftSpool > 0.25f);
 					Test->TestTrue(TEXT("V2 loses boost during shift spark cut"), Car.CutPressure < Car.BeforeShiftPressure);
 				}
+			}
+			if (bCompareAntiLag)
+			{
+				const auto& Off = Vehicles[0];
+				const auto& On = Vehicles[1];
+				Test->TestTrue(TEXT("ALS activates on lift only in the enabled TCR"), On.bSawAntiLagOnLift && !Off.bSawAntiLagOnLift);
+				Test->TestTrue(TEXT("ALS retains more shaft speed without holding manifold boost on lift"),
+					On.AfterLiftSpool > Off.AfterLiftSpool + 0.05f && On.AfterLiftManifold < 0.f);
+				Test->TestTrue(TEXT("Lifting early cannot spool the shaft past the speed built under load"),
+					On.PeakLiftSpool <= On.BeforeLiftSpool + 0.02f);
+				Test->TestTrue(TEXT("ALS builds more pressure during the first 100 ms after reapplying throttle"),
+					On.ReapplyPressure > Off.ReapplyPressure + 0.05f);
+				Test->TestFalse(TEXT("ALS does not bypass shift spark cut"), On.bSawAntiLagOnCut);
 			}
 			return true;
 		}
@@ -519,32 +553,35 @@ bool FAdvanceTurboRoadRun::Update() { return Run->Advance(); }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRoadTest, "KinetiForge.Engine.TurboV2.TCRRoadAB",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAntiLagRoadTest, "KinetiForge.Engine.TurboV2.TCRAntiLagRoadAB",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FVehicleTurboRoadTest::RunTest(const FString& Parameters)
+static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag)
 {
 	using namespace VehicleDriveContactIntegration;
 	const auto Run = MakeShared<FTurboRoadRun>();
-	Run->Test = this;
-	UWorld* World = CreateWorld(*this, Run->Owner, true);
+	Run->Test = &Test;
+	Run->bCompareAntiLag = bCompareAntiLag;
+	UWorld* World = CreateWorld(Test, Run->Owner, true);
 	if (!World) return false;
 	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
 	World->GetPhysicsScene()->GetSolver()->SetThreadingMode_External(Chaos::EThreadingModeTemp::TaskGraph);
 	UClass* CarClass = LoadClass<AActor>(nullptr, TEXT("/KinetiForge/Template/Vehicles/FWD/Sedan/BP_TCR.BP_TCR_C"));
-	if (!TestNotNull(TEXT("Original turbocharged TCR Blueprint loads"), CarClass)) return false;
+	if (!Test.TestNotNull(TEXT("Original turbocharged TCR Blueprint loads"), CarClass)) return false;
 #if WITH_EDITOR
 	FAssetCompilingManager::Get().FinishAllCompilation();
 #endif
 	UBoxComponent* Road = AddBox(*World, TEXT("TurboTestRoad"),
 		FVector(0.f, 0.f, -20.f), FVector(50000.f, 8000.f, 20.f), false);
-	if (!TestNotNull(TEXT("Flat test road exists"), Road)) return false;
+	if (!Test.TestNotNull(TEXT("Flat test road exists"), Road)) return false;
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Run->Vehicles); ++Index)
 	{
 		auto& Car = Run->Vehicles[Index];
 		Car.StartLocation = FVector(0.f, Index == 0 ? -500.f : 500.f, 100.f);
 		Car.Actor = World->SpawnActor<AActor>(CarClass, Car.StartLocation, FRotator::ZeroRotator);
-		if (!TestNotNull(TEXT("Original TCR spawns on the test road"), Car.Actor)) return false;
+		if (!Test.TestNotNull(TEXT("Original TCR spawns on the test road"), Car.Actor)) return false;
 		Car.Drive = Car.Actor->FindComponentByClass<UVehicleDriveAssemblyComponent>();
-		if (!TestNotNull(TEXT("TCR drive assembly exists"), Car.Drive)) return false;
+		if (!Test.TestNotNull(TEXT("TCR drive assembly exists"), Car.Drive)) return false;
 		Car.Drive->AutoGearboxConfig.bAutomaticGearbox = false;
 		Car.Drive->InputAssistConfig.bAutomaticClutch = false;
 		Car.Drive->InputAssistConfig.bAutoHold = false;
@@ -556,23 +593,24 @@ bool FVehicleTurboRoadTest::RunTest(const FString& Parameters)
 		Car.Chassis = Car.Drive->GetChassis();
 		Car.WheelCoordinator = Car.Drive->GetWheelCoordinator();
 		Car.Bridge = FVehicleDriveContactIntegrationProbe::PowerUnit(*Car.Drive);
-		if (!TestTrue(TEXT("TCR binds its engine and gearbox to the runtime"), Car.Engine && Car.Gearbox && Car.Bridge)) return false;
-		if (!TestTrue(TEXT("TCR chassis simulates rigid-body physics"), Car.Chassis && Car.Chassis->IsSimulatingPhysics())) return false;
-		if (!TestNotNull(TEXT("TCR has a wheel coordinator for static sprung mass"), Car.WheelCoordinator)) return false;
+		if (!Test.TestTrue(TEXT("TCR binds its engine and gearbox to the runtime"), Car.Engine && Car.Gearbox && Car.Bridge)) return false;
+		if (!Test.TestTrue(TEXT("TCR chassis simulates rigid-body physics"), Car.Chassis && Car.Chassis->IsSimulatingPhysics())) return false;
+		if (!Test.TestNotNull(TEXT("TCR has a wheel coordinator for static sprung mass"), Car.WheelCoordinator)) return false;
 		Car.StartLocation = Car.Chassis->GetComponentLocation();
 		for (const UVehicleWheelComponent* Wheel : Car.Drive->GetWheels())
 		{
 			const auto Bridge = Wheel->GetWheelBridge();
-			if (!TestTrue(TEXT("TCR wheel binds to Chaos runtime"), Bridge.IsValid())) return false;
+			if (!Test.TestTrue(TEXT("TCR wheel binds to Chaos runtime"), Bridge.IsValid())) return false;
 			Car.WheelBridges.Add(Bridge);
 		}
 		FVehicleEngineTurboConfig Turbo = Car.Engine->GetTurboConfig();
-		if (!TestTrue(TEXT("Unmodified TCR loads with configured boost and Legacy model"),
+		if (!Test.TestTrue(TEXT("Unmodified TCR loads with configured boost and Legacy model"),
 			Turbo.MaxBoostPressure > 0.f && Turbo.TurboModel == EVehicleTurboModel::Legacy)) return false;
-		if (Index == 0) AddInfo(FString::Printf(TEXT("TCR setup: %.2f bar, full boost %.0f RPM, rise %.2f s, vent %.2f s, asset anti-lag %d"),
-			Turbo.MaxBoostPressure, Turbo.FullBoostRPM, Turbo.SpoolUpDuration, Turbo.PressureDecayDuration, Turbo.bEnableAntiLag));
-		Turbo.bEnableAntiLag = false; // The same off-throttle combustion setup in both branches.
-		Turbo.TurboModel = Index == 0 ? EVehicleTurboModel::Legacy : EVehicleTurboModel::V2;
+		if (Index == 0) Test.AddInfo(FString::Printf(TEXT("TCR setup: %.2f bar, full boost %.0f RPM, rise %.2f s, vent %.2f s, asset anti-lag %d above %.0f RPM, target ratio %.2f"),
+			Turbo.MaxBoostPressure, Turbo.FullBoostRPM, Turbo.SpoolUpDuration, Turbo.PressureDecayDuration,
+			Turbo.bEnableAntiLag, Turbo.AntiLagMinRPM, Turbo.AntiLagTargetPressureRatio));
+		Turbo.bEnableAntiLag = bCompareAntiLag && Index == 1;
+		Turbo.TurboModel = bCompareAntiLag || Index == 1 ? EVehicleTurboModel::V2 : EVehicleTurboModel::Legacy;
 		Car.Engine->SetTurboConfig(Turbo);
 		FVehicleGearboxConfig Gearbox = Car.Gearbox->GetConfig();
 		Gearbox.bSequentialGearbox = true;
@@ -585,8 +623,11 @@ bool FVehicleTurboRoadTest::RunTest(const FString& Parameters)
 		Car.Drive->InputHandbrake(0.f, true);
 		Car.Engine->StartVehicleEngine();
 	}
-	ADD_LATENT_AUTOMATION_COMMAND(FAdvanceTurboRoadRun(Run));
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FAdvanceTurboRoadRun>(Run));
 	return true;
 }
+
+bool FVehicleTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false); }
+bool FVehicleTurboAntiLagRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true); }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
