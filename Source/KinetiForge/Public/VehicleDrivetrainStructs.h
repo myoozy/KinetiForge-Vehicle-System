@@ -197,12 +197,12 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float AntiLagMaxTurbineDriveRatio = 2.f;
 
 	/**
-	 * Extra pressure capability above the boost target at the reference turbo speed, in bar.
-	 * Zero estimates it automatically. Manual values are limited to 0.01–10 bar.
-	 * This changes airflow away from the reference condition. The boost target is set by MaxBoostPressure.
+	 * Extra pressure the compressor can provide at reference turbo speed, as a percent of the boost target.
+	 * 50 means half the boost target in reserve. With a 1 bar target, that is 0.5 bar extra.
+	 * Adjusts airflow away from the reference condition. MaxBoostPressure sets the boost target.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Compressor Pressure Headroom (bar)", ClampMin = "0.0", ClampMax = "10.0", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
-	float CompressorHeadroomBar = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (DisplayName = "Compressor Pressure Reserve", Units = "Percent", ClampMin = "1", ClampMax = "1000", UIMax = "100", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
+	float CompressorPressureReservePercent = 50.f;
 };
 
 /** Native V2 cache. Blueprint and asset serialization use the config above. */
@@ -219,7 +219,7 @@ struct FVehicleTurboV2Calibration
 	float ReferenceFlow = 0.f;
 	float IntakeReferenceRPM = 0.f;
 	float ClosedThrottleVacuumFraction = 0.f;
-	float CompressorHeadroomBar = 0.f;
+	float CompressorPressureReserveRatio = 0.f;
 	float CompressorHead = 0.f;
 	float CompressorConductance = 0.f;
 	float PipeCapacity = 0.f;

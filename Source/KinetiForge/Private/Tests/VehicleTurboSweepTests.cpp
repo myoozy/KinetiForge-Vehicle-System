@@ -234,45 +234,45 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAirPathTest, "KinetiForge.Engine.T
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboLaunchBoostTest, "KinetiForge.Engine.TurboV2.LaunchBoost",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboHeadroomTest, "KinetiForge.Engine.TurboV2.CompressorHeadroom",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboPressureReserveTest, "KinetiForge.Engine.TurboV2.CompressorPressureReserve",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FVehicleTurboHeadroomTest::RunTest(const FString& Parameters)
+bool FVehicleTurboPressureReserveTest::RunTest(const FString& Parameters)
 {
 	FVehicleEngineTurboConfig Config;
 	Config.MaxBoostPressure = 0.5f;
 	FVehicleTurboV2Calibration Calibration;
 	const auto& C = VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
-	TestTrue(TEXT("Low boost uses the automatic headroom floor"), FMath::IsNearlyEqual(C.CompressorHead, 0.85f));
+	TestTrue(TEXT("The default adds half the low boost target as reserve"), FMath::IsNearlyEqual(C.CompressorHead, 0.75f));
 
 	Config.MaxBoostPressure = 1.5f;
 	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
-	TestTrue(TEXT("Higher boost uses proportional automatic headroom"), FMath::IsNearlyEqual(C.CompressorHead, 2.1f));
-	const float AutomaticConductance = C.CompressorConductance;
+	TestTrue(TEXT("The same default adds half the higher boost target as reserve"), FMath::IsNearlyEqual(C.CompressorHead, 2.25f));
+	const float DefaultConductance = C.CompressorConductance;
 	const float BelowFullBoostRPM = FMath::Lerp(C.StartRPM, C.FullRPM, 0.75f);
-	const float AutomaticBoost = VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM);
-	Config.CompressorHeadroomBar = 0.9f;
+	const float DefaultBoost = VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM);
+	Config.CompressorPressureReservePercent = 60.f;
 	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
-	TestTrue(TEXT("Editing only headroom recalibrates compressor pressure and flow"),
-		FMath::IsNearlyEqual(C.CompressorHead, 2.4f) && C.CompressorConductance < AutomaticConductance);
-	TestFalse(TEXT("Manual headroom changes boost away from the reference point"),
-		FMath::IsNearlyEqual(VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM), AutomaticBoost, 0.001f));
+	TestTrue(TEXT("Editing only the reserve recalibrates compressor pressure and flow"),
+		FMath::IsNearlyEqual(C.CompressorHead, 2.4f, KINDA_SMALL_NUMBER) && C.CompressorConductance < DefaultConductance);
+	TestFalse(TEXT("The pressure reserve changes boost away from the reference point"),
+		FMath::IsNearlyEqual(VehicleTurboV2::SteadyChargeBoost(C, BelowFullBoostRPM), DefaultBoost, 0.001f));
 
-	for (const float Headroom : {0.01f, 0.9f, 10.f})
+	for (const float Percent : {-10.f, 0.f, 60.f, 2000.f})
 	{
-		Config.CompressorHeadroomBar = Headroom;
+		Config.CompressorPressureReservePercent = Percent;
 		VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
 		FVehicleTurboV2State State;
 		bool bOpen = false;
 		bool bEvent = false;
 		VehicleTurboV2::Advance(C, State, C.FullRPM, 1.f, true, 2.f, bOpen, bEvent);
-		TestTrue(FString::Printf(TEXT("Manual headroom %.2f bar preserves the full-boost target"), Headroom),
+		TestTrue(FString::Printf(TEXT("Reserve input %.0f preserves the full-boost target"), Percent),
 			FMath::IsNearlyEqual(State.ChargeBoost, Config.MaxBoostPressure, 0.01f));
 	}
 
-	Config.CompressorHeadroomBar = std::numeric_limits<float>::quiet_NaN();
+	Config.CompressorPressureReservePercent = std::numeric_limits<float>::quiet_NaN();
 	VehicleTurboV2::Calibrate(Config, 850.f, Calibration);
-	TestEqual(TEXT("Invalid headroom restores the automatic estimate"), C.CompressorConductance, AutomaticConductance);
+	TestEqual(TEXT("Non-finite reserve restores the default"), C.CompressorConductance, DefaultConductance);
 	return true;
 }
 
