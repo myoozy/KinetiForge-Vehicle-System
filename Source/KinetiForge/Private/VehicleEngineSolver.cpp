@@ -96,17 +96,18 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && FMath::IsFinite(TurboConfig.MaxBoostPressure))
 		{
 			const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Turbo.Calibration);
+			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
 			if (!Turbo.bActive)
 			{
 				// Start a different model with bounded values from the current published state.
 				Turbo.Rotor = FMath::Clamp(State.TurboSpool, 0.f, 1.f);
 				Turbo.ChargeBoost = FMath::Clamp(State.TurboPressure, 0.f, Calibration.TargetBoost);
 				Turbo.AntiLagTimeRemaining = 0.f;
-				Turbo.PreviousThrottle = 0.f;
+				Turbo.PreviousThrottle = Throttle;
+				Turbo.ThrottleBeforeLift = Throttle;
 				State.bIsTurboBlowingOff = false;
 				Turbo.bActive = true;
 			}
-			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
 			const auto AntiLag = VehicleTurboV2::UpdateAntiLag(TurboConfig, State, AbsolutRPM, DeltaTime);
 			State.bIsAntiLagTriggered = AntiLag.TargetRotor > 0.f;
 			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,

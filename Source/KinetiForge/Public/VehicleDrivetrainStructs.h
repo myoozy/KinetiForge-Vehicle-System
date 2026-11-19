@@ -104,7 +104,8 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 
 	/**
 	* V2 reference manifold gauge pressure in bar at EngineIdleRPM, with the throttle closed and no boost.
-	* Higher engine speeds can produce deeper vacuum. Legacy uses this as its low-throttle vacuum estimate.
+	* Higher engine speeds can produce deeper vacuum. The magnitude also sets the V2 blow-off valve pressure threshold.
+	* Legacy uses this as its low-throttle vacuum estimate.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
 	float StaticIntakeRestriction = -0.2f;
@@ -208,7 +209,8 @@ struct FVehicleTurboV2Calibration
 	float CoastTime = 0.f;
 	float MaximumSubstep = 0.f;
 	float ReferenceFlow = 0.f;
-	float ClosedThrottleConductance = 0.f;
+	float IntakeReferenceRPM = 0.f;
+	float ClosedThrottleVacuumFraction = 0.f;
 	float CompressorHead = 0.f;
 	float CompressorConductance = 0.f;
 	float PipeCapacity = 0.f;
@@ -225,6 +227,7 @@ struct FVehicleTurboV2State
 	float Rotor = 0.f;
 	float ChargeBoost = 0.f;
 	float PreviousThrottle = 0.f;
+	float ThrottleBeforeLift = 0.f;
 	float AntiLagTimeRemaining = 0.f;
 	float AntiLagArmedRotor = 0.f;
 	float AntiLagExhaust = 0.f;

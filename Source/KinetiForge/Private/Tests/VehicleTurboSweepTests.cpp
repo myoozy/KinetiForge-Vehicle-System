@@ -249,12 +249,20 @@ bool FVehicleTurboAirPathTest::RunTest(const FString& Parameters)
 	const float AboveFormerLimit = VehicleTurboV2::ManifoldPressure(C, 7000.f, 0.f, 0.f);
 	TestTrue(TEXT("Higher overrun RPM deepens vacuum beyond the former airflow cutoff"),
 		AboveFormerLimit < AtFormerLimit && AboveFormerLimit >= -1.f);
+	TestTrue(TEXT("A fully open throttle has no modeled pressure drop even at high RPM"),
+		FMath::IsNearlyEqual(VehicleTurboV2::ManifoldPressure(C, 7000.f, 1.f, 1.5f), 1.5f));
+	VehicleTurboV2::Calibrate(Config, 0.f, State.Calibration);
+	TestTrue(TEXT("Without idle RPM the same vacuum is referenced at FullBoostRPM"),
+		FMath::IsNearlyEqual(VehicleTurboV2::ManifoldPressure(C, C.FullRPM, 0.f, 0.f), -0.2f, 0.001f));
+	VehicleTurboV2::Calibrate(Config, 950.f, State.Calibration);
 
 	bool bOpen = false;
 	bool bEvent = false;
 	VehicleTurboV2::Advance(C, State, 1200.f, 1.f, true, 2.f, bOpen, bEvent);
 	TestFalse(TEXT("The blow-off valve stays closed building boost at full throttle"), bOpen || bEvent);
+	const FVehicleTurboV2State FullBoost = State;
 	VehicleTurboV2::Advance(C, State, 1200.f, 0.99f, true, 0.01f, bOpen, bEvent);
+	VehicleTurboV2::Advance(C, State, 1200.f, 0.99f, true, 0.2f, bOpen, bEvent);
 	TestFalse(TEXT("Small pedal movement at full boost does not open the blow-off valve"), bOpen || bEvent);
 	const float BeforeLift = State.ChargeBoost;
 	VehicleTurboV2::Advance(C, State, 1200.f, 0.07f, true, 0.1f, bOpen, bEvent);
@@ -265,6 +273,64 @@ bool FVehicleTurboAirPathTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Holding the lifted pedal does not retrigger the blow-off event"), bEvent);
 	VehicleTurboV2::Advance(C, State, 1200.f, 0.3f, true, 0.01f, bOpen, bEvent);
 	TestFalse(TEXT("Reapplying pedal closes the blow-off valve"), bOpen || bEvent);
+
+	float EarliestOpening = 1.f;
+	float LatestOpening = 0.f;
+	for (const int32 Hz : {60, 120, 240})
+	{
+		State = FullBoost;
+		bOpen = false;
+		float OpeningTime = -1.f;
+		const float Step = 1.f / Hz;
+		for (int32 Index = 1; Index <= Hz; ++Index)
+		{
+			const float Time = Index * Step;
+			const float Throttle = FMath::Lerp(1.f, 0.07f, FMath::Min(Time / 0.5f, 1.f));
+			bEvent = false;
+			VehicleTurboV2::Advance(C, State, 1200.f, Throttle, true, Step, bOpen, bEvent);
+			if (bEvent)
+			{
+				OpeningTime = Time;
+				break;
+			}
+		}
+		AddInfo(FString::Printf(TEXT("Gradual BOV opening at %d Hz: %.3f s"), Hz, OpeningTime));
+		TestTrue(TEXT("A gradual lift still vents"), OpeningTime > 0.f);
+		EarliestOpening = FMath::Min(EarliestOpening, OpeningTime);
+		LatestOpening = FMath::Max(LatestOpening, OpeningTime);
+	}
+	TestTrue(TEXT("The same gradual lift opens within one 60 Hz step across rates"),
+		LatestOpening - EarliestOpening <= 1.f / 60.f + KINDA_SMALL_NUMBER);
+
+	State = FullBoost;
+	bOpen = bEvent = false;
+	VehicleTurboV2::Advance(C, State, 1200.f, 1.f, false, 0.1f, bOpen, bEvent);
+	AddInfo(FString::Printf(TEXT("Full-throttle cut after 100 ms: charge %.3f -> %.3f bar, rotor %.3f -> %.3f"),
+		FullBoost.ChargeBoost, State.ChargeBoost, FullBoost.Rotor, State.Rotor));
+	TestTrue(TEXT("Airflow and rotor inertia preserve some pressure briefly after ignition cut"),
+		State.ChargeBoost > 0.f && State.ChargeBoost < FullBoost.ChargeBoost && State.Rotor < FullBoost.Rotor);
+	const float ChargeAfter100Ms = State.ChargeBoost;
+	VehicleTurboV2::Advance(C, State, 1200.f, 1.f, false, 0.4f, bOpen, bEvent);
+	AddInfo(FString::Printf(TEXT("Full-throttle cut after 500 ms: charge %.3f bar, rotor %.3f"),
+		State.ChargeBoost, State.Rotor));
+	TestTrue(TEXT("Sustained combustion cut continues to bleed boost"), State.ChargeBoost < ChargeAfter100Ms);
+	TestFalse(TEXT("Ignition cut alone does not trigger the blow-off valve"), bOpen || bEvent);
+
+	Config.bEnableAntiLag = true;
+	Config.AntiLagMinRPM = 500.f;
+	FVehicleEngineSimState Engine;
+	Engine.OperationMode = EVehicleEngineOperationMode::On;
+	Engine.bSpark = Engine.bFuelInjection = true;
+	Engine.RawThrottleInput = 1.f;
+	Engine.TurboV2.Calibration = C;
+	Engine.TurboV2.Rotor = 0.3f;
+	VehicleTurboV2::UpdateAntiLag(Config, Engine, C.FullRPM, 0.01f);
+	Engine.RawThrottleInput = 0.f;
+	const auto AntiLag = VehicleTurboV2::UpdateAntiLag(Config, Engine, C.FullRPM, 0.01f);
+	TestTrue(TEXT("ALS can preserve shaft speed earned under load before positive boost develops"),
+		FMath::IsNearlyEqual(AntiLag.TargetRotor, 0.3f) && AntiLag.MaxTurbineDrive > 0.f);
+	Engine.bSpark = false;
+	TestEqual(TEXT("Spark cut cancels ALS"), VehicleTurboV2::UpdateAntiLag(Config, Engine, C.FullRPM, 0.01f).TargetRotor, 0.f);
 	return true;
 }
 
