@@ -32,6 +32,13 @@ namespace
 		return {ManifoldBar, EngineConductance * ManifoldBar};
 	}
 
+	float RotorForBalancedFlow(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float ChargeBoost,
+		float ValveConductance = 0.f)
+	{
+		const float OutletFlow = AirPath(C, RPM, Throttle, ChargeBoost).CylinderFlow + ValveConductance * ChargeBoost;
+		return FMath::Sqrt((ChargeBoost + OutletFlow / C.CompressorConductance) / C.CompressorHead);
+	}
+
 	struct FRates
 	{
 		float ShaftAcceleration;
@@ -40,7 +47,7 @@ namespace
 	};
 
 	FRates Rates(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float Rotor,
-		float ChargeBoost, bool bCombustion, bool bBOVOpen, const FAntiLagCommand& AntiLag = {})
+		float ChargeBoost, bool bCombustion, bool bBOVOpen, float WastegateRotorTarget, const FAntiLagCommand& AntiLag = {})
 	{
 		const float CylinderFlow = AirPath(C, RPM, Throttle, ChargeBoost).CylinderFlow;
 		const float CompressorHead = C.CompressorHead * FMath::Square(Rotor);
@@ -49,9 +56,6 @@ namespace
 
 		const float Availability = FMath::Clamp((RPM - C.StartRPM) / (C.FullRPM - C.StartRPM), 0.f, 1.f);
 		const float ExhaustEnergy = CylinderFlow / C.ReferenceFlow * (bCombustion ? 1.f : 0.05f);
-		// Above the target, divert part of the exhaust around the turbine.
-		const float ExcessBoost = FMath::Max(0.f, ChargeBoost - C.TargetBoost);
-		const float WastegateBand = FMath::Max(0.025f, 0.08f * C.TargetBoost);
 		const float DriveAtSpeed = C.BearingDrag + C.ReferenceCompressorDrag
 			+ C.TurbineGain * FMath::Max(0.f, 1.f - Rotor);
 		// A bounded exhaust-energy request tapers as the shaft approaches the target.
@@ -59,11 +63,16 @@ namespace
 		const float AntiLagExhaust = FMath::Min(1.f, 4.f * CylinderFlow / C.ReferenceFlow)
 			* FMath::Clamp((AntiLag.TargetRotor - Rotor) / AntiLag.SpeedDeficitForFullDrive, 0.f, 1.f);
 		const float AntiLagDrive = AntiLag.MaxTurbineDrive * AntiLagExhaust;
-		const float TurbineDrive = (Availability * ExhaustEnergy * DriveAtSpeed + AntiLagDrive) / (1.f + ExcessBoost / WastegateBand);
 		const float BearingDrag = C.BearingDrag * Rotor;
 		const float CompressorDrag = C.CompressorDrag * CompressorFlow * ChargeBoost / FMath::Max(0.1f, Rotor);
+		const float ShaftLoss = BearingDrag + CompressorDrag;
+		const float AvailableDrive = Availability * ExhaustEnergy * DriveAtSpeed + AntiLagDrive;
+		// Divert enough exhaust to approach the flow-balanced speed over a solver substep.
+		// The gate can remove drive, so any excess shaft speed decays under the actual losses.
+		const float DriveForTarget = ShaftLoss + (WastegateRotorTarget - Rotor) / C.MaximumSubstep;
+		const float TurbineDrive = FMath::Clamp(DriveForTarget, 0.f, AvailableDrive);
 
-		return {TurbineDrive - BearingDrag - CompressorDrag,
+		return {TurbineDrive - ShaftLoss,
 			(CompressorFlow - CylinderFlow - ValveFlow) / C.PipeCapacity, AntiLagExhaust};
 	}
 
@@ -120,8 +129,7 @@ FAntiLagCommand UpdateAntiLag(const FVehicleEngineTurboConfig& Config, FVehicleE
 
 	// Convert the requested boost at full airflow to compressor head and shaft speed.
 	const float TargetBoost = C.TargetBoost * TargetRatio;
-	const float CylinderFlow = AirPath(C, C.FullRPM, 1.f, TargetBoost).CylinderFlow;
-	const float TargetRotor = FMath::Sqrt((TargetBoost + CylinderFlow / C.CompressorConductance) / C.CompressorHead);
+	const float TargetRotor = RotorForBalancedFlow(C, C.FullRPM, 1.f, TargetBoost);
 	// Preserve the shaft speed already earned under load, especially on an early lift.
 	const float SpeedDeficit = SafeRange(Config.AntiLagRotorSpeedDeficitForFullDrive, 0.15f, 0.05f, 1.f);
 	return {FMath::Min(TargetRotor, Turbo.AntiLagArmedRotor), SpeedDeficit,
@@ -142,6 +150,9 @@ void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, f
 	const int32 NumSteps = FMath::Max(1, FMath::CeilToInt(DeltaTime / StepLimit));
 	const float Step = DeltaTime / NumSteps;
 	const float OpeningBoost = FMath::Min(0.02f, 0.05f * C.TargetBoost);
+	const float ClosedValveTarget = RotorForBalancedFlow(C, RPM, Throttle, C.TargetBoost);
+	const float OpenValveTarget = ValveConductance > 0.f
+		? RotorForBalancedFlow(C, RPM, Throttle, C.TargetBoost, ValveConductance) : ClosedValveTarget;
 	for (int32 Index = 0; Index < NumSteps; ++Index)
 	{
 		const float ManifoldBar = AirPath(C, RPM, Throttle, State.ChargeBoost).ManifoldBar;
@@ -150,13 +161,16 @@ void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, f
 		const bool bOpen = Throttle <= 0.05f && State.ChargeBoost > OpeningBoost && ValveDrop > 0.10f;
 		bBOVEvent |= bOpen && !bBOVOpen;
 		bBOVOpen = bKeepOpen || bOpen;
+		const float WastegateRotorTarget = bBOVOpen ? OpenValveTarget : ClosedValveTarget;
 
 		// Midpoint integration. The pressure floor supplies ambient makeup air,
 		// so a stationary compressor preserves the naturally aspirated baseline.
-		const FRates Start = Rates(C, RPM, Throttle, State.Rotor, State.ChargeBoost, bCombustion, bBOVOpen, AntiLag);
+		const FRates Start = Rates(C, RPM, Throttle, State.Rotor, State.ChargeBoost,
+			bCombustion, bBOVOpen, WastegateRotorTarget, AntiLag);
 		const float HalfRotor = FMath::Max(0.f, State.Rotor + 0.5f * Step * Start.ShaftAcceleration);
 		const float HalfBoost = FMath::Max(0.f, State.ChargeBoost + 0.5f * Step * Start.BoostRate);
-		const FRates Middle = Rates(C, RPM, Throttle, HalfRotor, HalfBoost, bCombustion, bBOVOpen, AntiLag);
+		const FRates Middle = Rates(C, RPM, Throttle, HalfRotor, HalfBoost,
+			bCombustion, bBOVOpen, WastegateRotorTarget, AntiLag);
 		State.Rotor = FMath::Max(0.f, State.Rotor + Step * Middle.ShaftAcceleration);
 		State.ChargeBoost = FMath::Max(0.f, State.ChargeBoost + Step * Middle.BoostRate);
 		State.AntiLagExhaust += Middle.AntiLagExhaust;
@@ -166,7 +180,10 @@ void Advance(const FVehicleTurboV2Calibration& C, FVehicleTurboV2State& State, f
 
 const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Config, FVehicleTurboV2Calibration& C)
 {
-	const float FullRPM = SafeRange(Config.FullBoostRPM, 3500.f, 1.f, 100000.f);
+	// An invalid reference RPM should not turn ordinary engine speeds into four
+	// times the reference airflow when the runtime RPM is bounded.
+	const float FullRPM = FMath::IsFinite(Config.FullBoostRPM) && Config.FullBoostRPM >= 1.f
+		? FMath::Min(Config.FullBoostRPM, 100000.f) : FVehicleEngineTurboConfig{}.FullBoostRPM;
 	const float StartRPM = SafeRange(Config.SpoolStartRPM, FMath::Min(1200.f, FullRPM - 1.f), 0.f, FullRPM - 1.f);
 	const float TargetBoost = SafeRange(Config.MaxBoostPressure, 0.f, 0.f, 10.f);
 	const float Rise = SafeRange(Config.SpoolUpDuration, 0.5f, MinimumTime, MaximumTime);
@@ -230,16 +247,16 @@ float SteadyChargeBoost(const FVehicleTurboV2Calibration& C, float RPM)
 {
 	RPM = FMath::Clamp(RPM, 0.f, 4.f * C.FullRPM);
 	if (RPM <= C.StartRPM || C.TargetBoost <= SMALL_NUMBER) return 0.f;
-	const auto AccelerationAtBalancedFlow = [&C, RPM](float ChargeBoost)
+	const float WastegateRotorTarget = RotorForBalancedFlow(C, RPM, 1.f, C.TargetBoost);
+	const auto AccelerationAtBalancedFlow = [&C, RPM, WastegateRotorTarget](float ChargeBoost)
 	{
-		const float Flow = AirPath(C, RPM, 1.f, ChargeBoost).CylinderFlow;
-		const float Rotor = FMath::Sqrt((ChargeBoost + Flow / C.CompressorConductance) / C.CompressorHead);
-		return Rates(C, RPM, 1.f, Rotor, ChargeBoost, true, false).ShaftAcceleration;
+		const float Rotor = RotorForBalancedFlow(C, RPM, 1.f, ChargeBoost);
+		return Rates(C, RPM, 1.f, Rotor, ChargeBoost, true, false, WastegateRotorTarget).ShaftAcceleration;
 	};
 	if (AccelerationAtBalancedFlow(0.f) <= 0.f) return 0.f;
+	if (AccelerationAtBalancedFlow(C.TargetBoost) >= 0.f) return C.TargetBoost;
 	float Low = 0.f;
-	float High = FMath::Max(1.f, 2.f * C.TargetBoost);
-	for (int32 Index = 0; Index < 8 && AccelerationAtBalancedFlow(High) > 0.f; ++Index) High *= 2.f;
+	float High = C.TargetBoost;
 	for (int32 Index = 0; Index < 16; ++Index)
 	{
 		const float Middle = 0.5f * (Low + High);

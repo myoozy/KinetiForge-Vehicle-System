@@ -92,7 +92,8 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	GENERATED_USTRUCT_BODY()
 
 	/**
-	* if max boost pressure > 0, will be considered as turbo charged
+	* Target charge-pipe gauge pressure in bar for V2. The wastegate regulates turbine drive,
+	* so stored air and shaft inertia can cause brief overshoot. Zero disables the turbo.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
 	float MaxBoostPressure = 0.f;

@@ -117,6 +117,7 @@ namespace VehicleTurboSweep
 		FSample Samples[UE_ARRAY_COUNT(Stages)];
 		float Rating = 0.f;
 		float PeakCharge = 0.f;
+		int32 PeakChargeStage = INDEX_NONE;
 		float PeakRotor = 0.f;
 		bool bSawAntiLag = false;
 		bool bNonFiniteState = false;
@@ -165,7 +166,11 @@ namespace VehicleTurboSweep
 					Run.bNonFiniteState = !bFinite;
 					return Run;
 				}
-				Run.PeakCharge = FMath::Max(Run.PeakCharge, State.TurboV2.ChargeBoost);
+				if (State.TurboV2.ChargeBoost > Run.PeakCharge)
+				{
+					Run.PeakCharge = State.TurboV2.ChargeBoost;
+					Run.PeakChargeStage = Index;
+				}
 				Run.PeakRotor = FMath::Max(Run.PeakRotor, State.TurboV2.Rotor);
 				Run.bSawAntiLag |= State.bIsAntiLagTriggered;
 			}
@@ -275,6 +280,21 @@ bool FVehicleTurboSweepTest::RunTest(const FString& Parameters)
 				Summary.AntiLagCases += Fast.bSawAntiLag;
 				if (bV2)
 				{
+					// Keep the two overshoot reproducers from the original sweep visible even if
+					// another configuration becomes the worst case.
+					if (CaseIndex == (bStress ? 49 : 74))
+					{
+						AddInfo(FString::Printf(TEXT("Wastegate replay %s case %d: peak %.3f bar at stage %d; charge at WOT before lift %.3f bar"),
+							bStress ? TEXT("stress") : TEXT("typical"), CaseIndex, Fast.PeakCharge, Fast.PeakChargeStage,
+							Fast.Samples[BeforeLift].Charge));
+						if (!bStress)
+						{
+							TestTrue(TEXT("Inverse wastegate holds the airflow-based target at higher RPM before lift"),
+								FMath::IsNearlyEqual(Fast.Samples[BeforeLift].Charge, Case.Turbo.MaxBoostPressure, 0.03f));
+							TestTrue(TEXT("Inverse wastegate reduces the reproduced 2.794 bar transient peak"),
+								Fast.PeakCharge < 2.77f);
+						}
+					}
 					if (Fast.PeakCharge > PeakStressBoost)
 					{
 						PeakStressBoost = Fast.PeakCharge;
