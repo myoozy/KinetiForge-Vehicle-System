@@ -394,7 +394,7 @@ namespace
 		{
 			const FVehiclePowerUnitResult Result = Vehicle.Bridge->ReadResult();
 			const auto& Engine = Result.EngineState;
-			const float Pressure = Engine.TurboV2.bActive ? Engine.TurboV2.ChargeBoost : Engine.TurboPressure;
+			const float Pressure = Engine.TurboPressure;
 			Vehicle.GroundedFrames += Result.Telemetry.NumOfWheelsOnGround >= 2;
 			Vehicle.PeakSpeed = FMath::Max(Vehicle.PeakSpeed, Result.Telemetry.AbsoluteWorldLinearVelocity.Size2D());
 			Vehicle.PeakClutchTorque = FMath::Max(Vehicle.PeakClutchTorque, FMath::Abs(Result.ClutchState.ClutchTorque));
@@ -447,7 +447,7 @@ namespace
 					Vehicle.ReapplyFrame = Frame;
 					Vehicle.AfterLiftPressure = Pressure;
 					Vehicle.AfterLiftSpool = Engine.TurboSpool;
-					Vehicle.AfterLiftManifold = Engine.TurboPressure;
+					Vehicle.AfterLiftManifold = Engine.TurboV2.bActive ? Engine.TurboV2.ManifoldGaugePressure : Pressure;
 					Vehicle.Drive->InputThrottle(1.f, true);
 				}
 			}
@@ -505,7 +505,7 @@ namespace
 					for (const auto& Vehicle : Vehicles)
 					{
 						const auto Engine = Vehicle.Bridge->ReadResult().EngineState;
-						const float Pressure = Engine.TurboV2.bActive ? Engine.TurboV2.ChargeBoost : Engine.TurboPressure;
+						const float Pressure = Engine.TurboPressure;
 						bCanLift &= Pressure > Vehicle.LiftTriggerBar && Engine.bSpark && Engine.bFuelInjection;
 					}
 				}

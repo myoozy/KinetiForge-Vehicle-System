@@ -128,6 +128,7 @@ namespace VehicleTurboSweep
 	{
 		return FMath::IsFinite(S.TurboSpool) && FMath::IsFinite(S.TurboPressure)
 			&& FMath::IsFinite(S.TurboV2.Rotor) && FMath::IsFinite(S.TurboV2.ChargeBoost)
+			&& FMath::IsFinite(S.TurboV2.ManifoldGaugePressure)
 			&& FMath::IsFinite(S.EffectiveTorque) && FMath::IsFinite(S.EngineRPM)
 			&& FMath::IsFinite(S.ExhaustHeat) && FMath::IsFinite(S.UnburntFuelBuffer);
 	}
@@ -160,7 +161,7 @@ namespace VehicleTurboSweep
 				const bool bFinite = IsFinite(State);
 				if (!bFinite || State.TurboSpool < 0.f || State.TurboSpool > 1.f
 					|| (State.TurboV2.bActive && (State.TurboV2.Rotor < 0.f || State.TurboV2.ChargeBoost < 0.f
-						|| State.TurboPressure < -1.f || (Stage.bCutSpark && State.bIsAntiLagTriggered))))
+						|| State.TurboV2.ManifoldGaugePressure < -1.f || (Stage.bCutSpark && State.bIsAntiLagTriggered))))
 				{
 					Run.InvalidStage = Index;
 					Run.bNonFiniteState = !bFinite;
@@ -174,7 +175,8 @@ namespace VehicleTurboSweep
 				Run.PeakRotor = FMath::Max(Run.PeakRotor, State.TurboV2.Rotor);
 				Run.bSawAntiLag |= State.bIsAntiLagTriggered;
 			}
-			Run.Samples[Index] = {State.TurboSpool, State.TurboPressure, State.TurboV2.ChargeBoost};
+			Run.Samples[Index] = {State.TurboSpool,
+				State.TurboV2.bActive ? State.TurboV2.ManifoldGaugePressure : State.TurboPressure, State.TurboV2.ChargeBoost};
 		}
 		return Run;
 	}

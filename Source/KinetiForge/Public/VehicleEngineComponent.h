@@ -165,8 +165,16 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboSpool() { return State.TurboSpool; }
 
+	/** V2 charge-pipe gauge pressure in bar, upstream of the throttle. Legacy returns its historical pressure signal. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboPressure() { return State.TurboPressure; }
+
+	/** Intake manifold gauge pressure in bar for V2. Legacy returns its historical combined pressure estimate. */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
+	float GetIntakeManifoldPressure()
+	{
+		return State.TurboV2.bActive ? State.TurboV2.ManifoldGaugePressure : FMath::Max(-1.f, State.TurboPressure);
+	}
 
 	/**
 	* Intensity < 0: no backfire; 

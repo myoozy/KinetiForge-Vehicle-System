@@ -217,7 +217,7 @@ bool FVehicleTurboV2AntiLagTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("ALS drives the shaft and the BOV can open"), Enabled.bIsAntiLagTriggered
 		&& Enabled.TurboV2.AntiLagExhaust > 0.f && Enabled.bIsTurboBlowingOff);
 	TestTrue(TEXT("ALS retains shaft speed while the manifold goes into vacuum"),
-		Enabled.TurboSpool > Disabled.TurboSpool + 0.1f && Enabled.TurboPressure < 0.f);
+		Enabled.TurboSpool > Disabled.TurboSpool + 0.1f && On->GetIntakeManifoldPressure() < 0.f);
 	TestTrue(TEXT("ALS increases exhaust heat without injecting into the cylinders or adding crank torque"),
 		Enabled.ExhaustHeat > Disabled.ExhaustHeat && !Enabled.bFuelInjection
 		&& FMath::IsNearlyEqual(Enabled.EffectiveTorque, Disabled.EffectiveTorque, 0.01f));
@@ -271,6 +271,52 @@ bool FVehicleTurboV2AntiLagTest::RunTest(const FString& Parameters)
 		RotorAfterLift(0.15f, 4.f) > RotorAfterLift(0.15f, 1.f));
 	TestTrue(TEXT("Zero maximum drive behaves like disabled anti-lag"),
 		FMath::IsNearlyEqual(RotorAfterLift(0.15f, 0.f), Disabled.TurboV2.Rotor));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboV2IdlePressureTest, "KinetiForge.Engine.TurboV2.IdlePressureAndThrottle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboV2IdlePressureTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleEngineLegacyBench;
+	constexpr float Dt = 1.f / 120.f;
+	TStrongObjectPtr<UVehicleEngineComponent> Engine(NewObject<UVehicleEngineComponent>());
+	Configure(*Engine);
+	auto Turbo = Engine->GetTurboConfig();
+	Turbo.TurboModel = EVehicleTurboModel::V2;
+	Engine->SetTurboConfig(Turbo);
+	auto NA = Engine->GetNaturallyAspiratedEngineConfig();
+
+	for (const bool bMechanicalStop : {true, false})
+	{
+		NA.bUseMechanicalIdleThrottle = bMechanicalStop;
+		Engine->SetNaturallyAspiratedEngineConfig(NA);
+
+		// Closed-pedal overrun at a high RPM measures vacuum without any prior boost.
+		DynoStep(*Engine, Dt, 0.f);
+		TestTrue(TEXT("Throttle stop applies only when enabled"),
+			bMechanicalStop ? Engine->GetRealThrottleValue() > 0.f : Engine->GetRealThrottleValue() == 0.f);
+		TestTrue(TEXT("Overrun vacuum is bounded and independent of the boost instrument"),
+			Engine->GetIntakeManifoldPressure() >= -1.f && Engine->GetIntakeManifoldPressure() < 0.f
+			&& Engine->GetTurboPressure() == 0.f);
+
+		// Release the dyno and let the normal idle governor recover the engine unaided.
+		FVehicleEngineLegacyProbe::PinRPM(*Engine, 850.f);
+		bool bSawIdleRecovery = false;
+		float PeakBoost = 0.f;
+		for (int32 Step = 0; Step < 360; ++Step)
+		{
+			Engine->UpdatePhysics(Dt, 0.f, 0.f, false);
+			bSawIdleRecovery |= Engine->GetEngineState().bFuelInjection && Engine->GetRealThrottleValue() > 0.f;
+			PeakBoost = FMath::Max(PeakBoost, Engine->GetTurboPressure());
+		}
+		TestTrue(TEXT("Idle governor still recovers and runs near target with either throttle-stop setting"),
+			bSawIdleRecovery && FMath::IsNearlyEqual(Engine->GetRPM(), NA.EngineIdleRPM, 25.f));
+		TestEqual(TEXT("The boost gauge stays steady at zero throughout stationary idle"), PeakBoost, 0.f);
+		TestTrue(TEXT("Intake gauge still reports the calculated idle vacuum"),
+			Engine->GetIntakeManifoldPressure() >= -1.f && Engine->GetIntakeManifoldPressure() < 0.f);
+	}
 	return true;
 }
 

@@ -77,6 +77,10 @@ struct KINETIFORGE_API FVehicleNaturallyAspiratedEngineConfig
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float UnburntFuelAccumulationRate = 2.f;
+
+	/** Preserve the built-in throttle opening with the pedal released. Turn off to let the throttle close above idle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "EngineSetup")
+	bool bUseMechanicalIdleThrottle = true;
 };
 
 UENUM(BlueprintType)
@@ -218,6 +222,7 @@ struct FVehicleTurboV2State
 	FVehicleTurboV2Calibration Calibration;
 	float Rotor = 0.f;
 	float ChargeBoost = 0.f;
+	float ManifoldGaugePressure = 0.f;
 	float AntiLagTimeRemaining = 0.f;
 	float AntiLagArmedRotor = 0.f;
 	float AntiLagExhaust = 0.f;
@@ -282,6 +287,7 @@ struct KINETIFORGE_API FVehicleEngineSimState
 	float UnburntFuelBuffer = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	float TurboSpool = 0.f;
+	/** V2 charge-pipe gauge pressure in bar. Legacy reports its combined boost and vacuum estimate. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	float TurboPressure = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Exhaust")

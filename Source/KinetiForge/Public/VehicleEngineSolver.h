@@ -23,6 +23,7 @@ struct KINETIFORGE_API FVehicleEngineParameters
 	float MaxPowerLambda = 0.85f;
 	float DeceleratingLambda = 0.9f;
 	float UnburntFuelAccumulationRate = 2.f;
+	bool bUseMechanicalIdleThrottle = true;
 
 	static FVehicleEngineParameters FromConfig(const FVehicleNaturallyAspiratedEngineConfig& Config);
 };

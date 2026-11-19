@@ -20,6 +20,7 @@ FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNatu
 	Parameters.MaxPowerLambda = Config.MaxPowerLambda;
 	Parameters.DeceleratingLambda = Config.DeceleratingLambda;
 	Parameters.UnburntFuelAccumulationRate = Config.UnburntFuelAccumulationRate;
+	Parameters.bUseMechanicalIdleThrottle = Config.bUseMechanicalIdleThrottle;
 	return Parameters;
 }
 
@@ -109,7 +110,8 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
 				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLag);
 			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
-			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
+			Turbo.ManifoldGaugePressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
+			State.TurboPressure = Turbo.ChargeBoost;
 			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);
 			IndicatedTorque += bCombustion * Parameters.MaxEngineTorque * TorqueLUT_Value * BoostGain;
 		}
@@ -431,11 +433,10 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 		// 0.7 is a magic number
 		State.EngineOffRPM = 0.7f * Parameters.EngineIdleRPM;
 
-		//get idle throttle
-		State.IdleThrottle = FMath::Clamp(
+		State.IdleThrottle = Parameters.bUseMechanicalIdleThrottle ? FMath::Clamp(
 			VehicleDrivetrainMath::DivideOrDefault(State.TorqueRequiredToStartEngine,
 				State.TorqueRequiredToStartEngine + Parameters.MaxEngineTorque * TorqueLUT.FastEval(0.f).Value),
-			0.f, 1.f);
+			0.f, 1.f) : 0.f;
 	}
 	else
 	{
@@ -476,13 +477,18 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 			const float RequiredThrottleByLoad = EstimateThrottleForTorque(
 				Parameters, State, TorqueLUT, PositiveLoadTorque);
 			State.RealThrottle = FMath::Max(RequiredThrottleByLoad, State.RealThrottle);
+			if (!Parameters.bUseMechanicalIdleThrottle)
+			{
+				State.RealThrottle = FMath::Max(State.RawThrottleInput, State.RealThrottle);
+			}
 			State.bFuelInjection = State.bSpark = true;
 		}
 		else
 		{
 			const float FloatingErrorTolerance = 1e-3f;
-			// get real throttle value
-			State.RealThrottle = FMath::Lerp(State.IdleThrottle - FloatingErrorTolerance, 1.f, State.RawThrottleInput);
+			State.RealThrottle = Parameters.bUseMechanicalIdleThrottle
+				? FMath::Lerp(State.IdleThrottle - FloatingErrorTolerance, 1.f, State.RawThrottleInput)
+				: State.RawThrottleInput;
 		}
 
 		// check if engine is off

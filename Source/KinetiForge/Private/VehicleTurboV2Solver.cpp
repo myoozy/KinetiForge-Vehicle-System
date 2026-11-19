@@ -240,7 +240,8 @@ const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Con
 
 float ManifoldPressure(const FVehicleTurboV2Calibration& C, float RPM, float Throttle, float ChargeBoost)
 {
-	return AirPath(C, FMath::Clamp(RPM, 0.f, 4.f * C.FullRPM), Throttle, ChargeBoost).ManifoldBar - AmbientBar;
+	const float AbsolutePressure = AirPath(C, FMath::Clamp(RPM, 0.f, 4.f * C.FullRPM), Throttle, ChargeBoost).ManifoldBar;
+	return FMath::Max(0.f, AbsolutePressure) - AmbientBar;
 }
 
 float SteadyChargeBoost(const FVehicleTurboV2Calibration& C, float RPM)
