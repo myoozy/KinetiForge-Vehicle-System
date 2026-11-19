@@ -11,9 +11,8 @@ namespace
 	constexpr float MinimumTime = 0.01f;
 	constexpr float MaximumTime = 10.f;
 	constexpr float MaxSubstep = 1.f / 480.f;
-	constexpr float AntiLagHoldTime = 1.f;
-	constexpr float AntiLagArmingThrottle = 0.50f;
-	constexpr float AntiLagLiftThrottle = 0.10f;
+	// The controller reaches full demand at this shaft-speed deficit and caps
+	// its drive relative to reference shaft losses.
 	constexpr float AntiLagSpeedBand = 0.15f;
 	constexpr float AntiLagDriveScale = 2.f;
 
@@ -98,22 +97,27 @@ float UpdateAntiLag(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimSt
 	auto& Turbo = State.TurboV2;
 	const auto& C = Turbo.Calibration;
 	const float TargetRatio = SafeRange(Config.AntiLagTargetPressureRatio, 0.f, 0.f, 1.f);
+	const float MaxDuration = Config.AntiLagMaxDuration;
 	if (!Config.bEnableAntiLag || TargetRatio <= SMALL_NUMBER || State.OperationMode != EVehicleEngineOperationMode::On
+		|| !FMath::IsFinite(MaxDuration) || MaxDuration <= 0.f
 		|| !State.bSpark || RPM <= SafeRange(Config.AntiLagMinRPM, 2000.f, 0.f, 100000.f))
 	{
 		Turbo.AntiLagTimeRemaining = 0.f;
 		return 0.f;
 	}
-	if (State.RawThrottleInput >= AntiLagArmingThrottle)
+	const float ArmingThrottle = SafeRange(Config.AntiLagArmingThrottle, 1.f, 0.f, 1.f);
+	if (State.bFuelInjection && State.RawThrottleInput >= ArmingThrottle)
 	{
 		const float ArmingBoost = FMath::Min(0.02f, 0.05f * C.TargetBoost);
-		Turbo.AntiLagTimeRemaining = State.bFuelInjection && Turbo.ChargeBoost > ArmingBoost ? AntiLagHoldTime : 0.f;
+		Turbo.AntiLagTimeRemaining = Turbo.ChargeBoost > ArmingBoost ? MaxDuration : 0.f;
 		Turbo.AntiLagArmedRotor = Turbo.Rotor;
 		return 0.f;
 	}
 
-	const bool bRequested = Turbo.AntiLagTimeRemaining > 0.f && State.RawThrottleInput <= AntiLagLiftThrottle;
-	Turbo.AntiLagTimeRemaining = FMath::Max(0.f, Turbo.AntiLagTimeRemaining - DeltaTime);
+	const float ActivationThrottle = SafeRange(Config.AntiLagActivationThrottle, 0.f, 0.f, ArmingThrottle);
+	const float TimeRemaining = FMath::Min(Turbo.AntiLagTimeRemaining, MaxDuration);
+	const bool bRequested = TimeRemaining > 0.f && State.RawThrottleInput <= ActivationThrottle;
+	Turbo.AntiLagTimeRemaining = FMath::Max(0.f, TimeRemaining - DeltaTime);
 	if (!bRequested) return 0.f;
 
 	// Convert the requested boost at full airflow to compressor head and shaft speed.

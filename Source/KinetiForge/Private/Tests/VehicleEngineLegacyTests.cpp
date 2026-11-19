@@ -233,6 +233,23 @@ bool FVehicleTurboV2AntiLagTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A sustained lift keeps ALS available within its one-second window"), Enabled.bIsAntiLagTriggered);
 	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.f);
 	TestTrue(TEXT("A sustained lift expires ALS"), !Enabled.bIsAntiLagTriggered && Enabled.TurboV2.AntiLagExhaust == 0.f);
+
+	Turbo.AntiLagArmingThrottle = 0.8f;
+	Turbo.AntiLagActivationThrottle = 0.2f;
+	Turbo.AntiLagMaxDuration = 0.15f;
+	On->SetTurboConfig(Turbo);
+	for (int32 Step = 0; Step < 120; ++Step) DynoStep(*On, Dt, 0.7f);
+	TestTrue(TEXT("The custom arming test starts with charge pressure"), Enabled.TurboV2.ChargeBoost > 0.02f);
+	DynoStep(*On, Dt, 0.15f);
+	TestFalse(TEXT("The higher arming threshold rejects a loaded 70% pedal"), Enabled.bIsAntiLagTriggered);
+
+	WarmBoost(*On, Dt);
+	DynoStep(*On, Dt, 0.25f);
+	TestFalse(TEXT("Pedal above the custom activation threshold does not engage ALS"), Enabled.bIsAntiLagTriggered);
+	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.15f);
+	TestTrue(TEXT("The higher activation threshold engages ALS at 15% pedal"), Enabled.bIsAntiLagTriggered);
+	for (int32 Step = 0; Step < 12; ++Step) DynoStep(*On, Dt, 0.15f);
+	TestFalse(TEXT("ALS expires with the configured shorter duration"), Enabled.bIsAntiLagTriggered);
 	return true;
 }
 

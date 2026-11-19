@@ -162,6 +162,18 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	/** V2 time in seconds to lose 95% of shaft speed under bearing drag alone. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", EditCondition = "TurboModel == EVehicleTurboModel::V2", EditConditionHides))
 	float RotorCoastDuration = 1.2f;
+
+	/** Time in seconds after the last qualifying load sample during which anti-lag may operate. Zero disables it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (ClampMin = "0.0", Units = "s", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
+	float AntiLagMaxDuration = 1.f;
+
+	/** Minimum accelerator position to arm anti-lag when boost is available. From 0 to 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
+	float AntiLagArmingThrottle = 0.50f;
+
+	/** Maximum accelerator position to activate an armed anti-lag system. From 0 to 1, limited by the arming position. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "TurboModel == EVehicleTurboModel::V2 && bEnableAntiLag", EditConditionHides))
+	float AntiLagActivationThrottle = 0.10f;
 };
 
 /** Native V2 cache. Blueprint and asset serialization use the config above. */

@@ -38,7 +38,9 @@ Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2
 
 The Blueprint getter and blow-off event signatures stay the same. In V2, `GetTurboPressure` reports manifold gauge pressure in bar, so instrument and audio thresholds may need adjustment. `StaticIntakeRestriction` is Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
 
-V2 uses the existing anti-lag settings. It arms above `AntiLagMinRPM` with boost and at least 50% pedal, then adds exhaust drive for up to one second after the last qualifying load sample when pedal is at or below 10%. `AntiLagTargetPressureRatio` requests the shaft speed associated with that fraction of target boost at the reference full-throttle condition. The request is capped at the shaft speed reached under load. The manifold can still go into vacuum on lift. Spark cut cancels anti-lag.
+V2 uses the existing anti-lag settings. It arms above `AntiLagMinRPM` with boost and pedal at or above `AntiLagArmingThrottle` (default 50%). It adds exhaust drive when pedal is at or below `AntiLagActivationThrottle` (default 10%), within `AntiLagMaxDuration` of the last qualifying load sample (default 1 s). Both pedal settings use values from 0 to 1. Set the activation threshold below the arming threshold. `AntiLagTargetPressureRatio` requests the shaft speed associated with that fraction of target boost at the reference full-throttle condition. The request is capped at the shaft speed reached under load. The manifold can still go into vacuum on lift. Spark cut cancels anti-lag.
+
+When Legacy is retired, drop the V2 suffix from the turbo model and solver names. Migrate serialized settings and Blueprint references to the remaining model.
 
 ## Videos
 
