@@ -13,7 +13,7 @@ namespace VehicleTurboV2
 		float MaxTurbineDrive = 0.f;
 	};
 
-	const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Config,
+	const FVehicleTurboV2Calibration& Calibrate(const FVehicleEngineTurboConfig& Config, float EngineIdleRPM,
 		FVehicleTurboV2Calibration& Cached);
 	void Advance(const FVehicleTurboV2Calibration& Calibration, FVehicleTurboV2State& State,
 		float RPM, float Throttle, bool bCombustion, float DeltaTime, bool& bBOVOpen, bool& bBOVEvent,

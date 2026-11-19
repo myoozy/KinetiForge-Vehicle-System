@@ -228,6 +228,46 @@ namespace VehicleTurboSweep
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboSweepTest, "KinetiForge.Engine.TurboV2.SeededSweepAB",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAirPathTest, "KinetiForge.Engine.TurboV2.AirPath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboAirPathTest::RunTest(const FString& Parameters)
+{
+	FVehicleEngineTurboConfig Config;
+	Config.MaxBoostPressure = 1.5f;
+	Config.SpoolStartRPM = 500.f;
+	Config.FullBoostRPM = 1200.f;
+	Config.StaticIntakeRestriction = -0.2f;
+	FVehicleTurboV2State State;
+	const auto& C = VehicleTurboV2::Calibrate(Config, 350.f, State.Calibration);
+	TestTrue(TEXT("A low-speed engine uses its own idle RPM for the vacuum reference"),
+		FMath::IsNearlyEqual(VehicleTurboV2::ManifoldPressure(C, 350.f, 0.f, 0.f), -0.2f, 0.001f));
+	VehicleTurboV2::Calibrate(Config, 950.f, State.Calibration);
+	TestTrue(TEXT("Changing idle RPM recalibrates the same turbo configuration"),
+		FMath::IsNearlyEqual(VehicleTurboV2::ManifoldPressure(C, 950.f, 0.f, 0.f), -0.2f, 0.001f));
+	const float AtFormerLimit = VehicleTurboV2::ManifoldPressure(C, 4800.f, 0.f, 0.f);
+	const float AboveFormerLimit = VehicleTurboV2::ManifoldPressure(C, 7000.f, 0.f, 0.f);
+	TestTrue(TEXT("Higher overrun RPM deepens vacuum beyond the former airflow cutoff"),
+		AboveFormerLimit < AtFormerLimit && AboveFormerLimit >= -1.f);
+
+	bool bOpen = false;
+	bool bEvent = false;
+	VehicleTurboV2::Advance(C, State, 1200.f, 1.f, true, 2.f, bOpen, bEvent);
+	TestFalse(TEXT("The blow-off valve stays closed building boost at full throttle"), bOpen || bEvent);
+	VehicleTurboV2::Advance(C, State, 1200.f, 0.99f, true, 0.01f, bOpen, bEvent);
+	TestFalse(TEXT("Small pedal movement at full boost does not open the blow-off valve"), bOpen || bEvent);
+	const float BeforeLift = State.ChargeBoost;
+	VehicleTurboV2::Advance(C, State, 1200.f, 0.07f, true, 0.1f, bOpen, bEvent);
+	TestTrue(TEXT("Lifting to seven percent can vent surplus compressor flow"),
+		bOpen && bEvent && State.ChargeBoost < BeforeLift);
+	bEvent = false;
+	VehicleTurboV2::Advance(C, State, 1200.f, 0.07f, true, 0.01f, bOpen, bEvent);
+	TestFalse(TEXT("Holding the lifted pedal does not retrigger the blow-off event"), bEvent);
+	VehicleTurboV2::Advance(C, State, 1200.f, 0.3f, true, 0.01f, bOpen, bEvent);
+	TestFalse(TEXT("Reapplying pedal closes the blow-off valve"), bOpen || bEvent);
+	return true;
+}
+
 bool FVehicleTurboSweepTest::RunTest(const FString& Parameters)
 {
 	using namespace VehicleTurboSweep;
@@ -308,7 +348,7 @@ bool FVehicleTurboSweepTest::RunTest(const FString& Parameters)
 			if (FMath::IsFinite(Case.Turbo.MaxBoostPressure) && Case.Turbo.MaxBoostPressure > SMALL_NUMBER)
 			{
 				FVehicleTurboV2State Rise;
-				const auto& C = VehicleTurboV2::Calibrate(Case.Turbo, Rise.Calibration);
+				const auto& C = VehicleTurboV2::Calibrate(Case.Turbo, Case.Engine.EngineIdleRPM, Rise.Calibration);
 				bool bOpen = false;
 				bool bEvent = false;
 				VehicleTurboV2::Advance(C, Rise, C.FullRPM, 1.f, true, C.RiseTime, bOpen, bEvent);

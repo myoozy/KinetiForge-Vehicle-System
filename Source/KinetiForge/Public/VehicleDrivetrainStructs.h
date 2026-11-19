@@ -103,9 +103,10 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float MaxBoostPressure = 0.f;
 
 	/**
-	* Minimum pressure (vacuum, restriction from the intake) when throttle input is really small(but above 0).
+	* V2 reference manifold gauge pressure in bar at EngineIdleRPM, with the throttle closed and no boost.
+	* Higher engine speeds can produce deeper vacuum. Legacy uses this as its low-throttle vacuum estimate.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0", EditCondition = "TurboModel == EVehicleTurboModel::Legacy", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
 	float StaticIntakeRestriction = -0.2f;
 
 	/**
@@ -207,6 +208,7 @@ struct FVehicleTurboV2Calibration
 	float CoastTime = 0.f;
 	float MaximumSubstep = 0.f;
 	float ReferenceFlow = 0.f;
+	float ClosedThrottleConductance = 0.f;
 	float CompressorHead = 0.f;
 	float CompressorConductance = 0.f;
 	float PipeCapacity = 0.f;
@@ -222,6 +224,7 @@ struct FVehicleTurboV2State
 	FVehicleTurboV2Calibration Calibration;
 	float Rotor = 0.f;
 	float ChargeBoost = 0.f;
+	float PreviousThrottle = 0.f;
 	float AntiLagTimeRemaining = 0.f;
 	float AntiLagArmedRotor = 0.f;
 	float AntiLagExhaust = 0.f;
