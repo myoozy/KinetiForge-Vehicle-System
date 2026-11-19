@@ -110,8 +110,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
 				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLag);
 			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
-			Turbo.ManifoldGaugePressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
-			State.TurboPressure = Turbo.ChargeBoost;
+			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
 			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);
 			IndicatedTorque += bCombustion * Parameters.MaxEngineTorque * TorqueLUT_Value * BoostGain;
 		}

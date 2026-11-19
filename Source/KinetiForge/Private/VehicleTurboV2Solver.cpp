@@ -55,7 +55,9 @@ namespace
 		const float ValveFlow = bBOVOpen ? C.ValveConductance * ChargeBoost : 0.f;
 
 		const float Availability = FMath::Clamp((RPM - C.StartRPM) / (C.FullRPM - C.StartRPM), 0.f, 1.f);
-		const float ExhaustEnergy = CylinderFlow / C.ReferenceFlow * (bCombustion ? 1.f : 0.05f);
+		// Approximate the residual turbine drive from the air that the engine pumps without combustion.
+		constexpr float NonCombustingExhaustEnergyRatio = 0.05f;
+		const float ExhaustEnergy = CylinderFlow / C.ReferenceFlow * (bCombustion ? 1.f : NonCombustingExhaustEnergyRatio);
 		const float DriveAtSpeed = C.BearingDrag + C.ReferenceCompressorDrag
 			+ C.TurbineGain * FMath::Max(0.f, 1.f - Rotor);
 		// A bounded exhaust-energy request tapers as the shaft approaches the target.

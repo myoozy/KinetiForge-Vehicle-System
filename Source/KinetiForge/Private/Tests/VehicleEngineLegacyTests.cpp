@@ -299,7 +299,9 @@ bool FVehicleTurboV2IdlePressureTest::RunTest(const FString& Parameters)
 			bMechanicalStop ? Engine->GetRealThrottleValue() > 0.f : Engine->GetRealThrottleValue() == 0.f);
 		TestTrue(TEXT("Overrun vacuum is bounded and independent of the boost instrument"),
 			Engine->GetIntakeManifoldPressure() >= -1.f && Engine->GetIntakeManifoldPressure() < 0.f
-			&& Engine->GetTurboPressure() == 0.f);
+			&& Engine->GetTurboChargePressure() == 0.f);
+		TestEqual(TEXT("Compatibility getter reports manifold vacuum on V2"),
+			Engine->GetTurboPressure(), Engine->GetIntakeManifoldPressure());
 
 		// Release the dyno and let the normal idle governor recover the engine unaided.
 		FVehicleEngineLegacyProbe::PinRPM(*Engine, 850.f);
@@ -309,7 +311,7 @@ bool FVehicleTurboV2IdlePressureTest::RunTest(const FString& Parameters)
 		{
 			Engine->UpdatePhysics(Dt, 0.f, 0.f, false);
 			bSawIdleRecovery |= Engine->GetEngineState().bFuelInjection && Engine->GetRealThrottleValue() > 0.f;
-			PeakBoost = FMath::Max(PeakBoost, Engine->GetTurboPressure());
+			PeakBoost = FMath::Max(PeakBoost, Engine->GetTurboChargePressure());
 		}
 		TestTrue(TEXT("Idle governor still recovers and runs near target with either throttle-stop setting"),
 			bSawIdleRecovery && FMath::IsNearlyEqual(Engine->GetRPM(), NA.EngineIdleRPM, 25.f));

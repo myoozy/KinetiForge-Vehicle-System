@@ -38,7 +38,7 @@ Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2
 
 In V2, `MaxBoostPressure` sets the charge-pipe boost target in bar. The wastegate uses predicted airflow at that target to limit turbine drive as the rotor approaches the speed needed to sustain it. Stored air and shaft inertia can still cause short overshoot during a transient.
 
-In V2, use `GetTurboPressure` for charge-pipe gauge pressure and `GetIntakeManifoldPressure` for signed intake-manifold gauge pressure. Both report bar. Switch any V2 Blueprint that needs the previously reported manifold vacuum to the new getter. `StaticIntakeRestriction` is Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
+Use `GetIntakeManifoldPressure` for signed gauge pressure after the throttle and `GetTurboChargePressure` for gauge pressure before the throttle. Both report bar. `GetTurboPressure` retains its Blueprint signature and reports manifold pressure in V2. Legacy still provides its historical pressure estimate, and its charge-pipe getter returns the positive part of that estimate. `StaticIntakeRestriction` is Legacy-only. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
 
 `Use Mechanical Idle Throttle` preserves the built-in throttle opening with the pedal released. Turn it off in the advanced engine settings to allow a fully closed throttle above idle. Below idle, the engine can still open the throttle to recover RPM.
 
