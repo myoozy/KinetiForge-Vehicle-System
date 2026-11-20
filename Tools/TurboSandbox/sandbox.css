@@ -73,6 +73,7 @@ canvas { width: 100%; display: block; }
 #engine-chart { height: 190px; }
 .chart-caption { min-height: 1.35em; line-height: 1.35; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; margin-left: 5px; }
 .bench-mode { display: grid; gap: 6px; margin: 12px 0; font-size: .81rem; color: var(--muted); }
+.preset-note { font-size: .75rem; }
 details { border-top: 1px solid var(--line); padding: 10px 0; }
 summary { cursor: pointer; font-size: .87rem; font-weight: 620; }
 .fields { display: grid; gap: 6px; padding-top: 9px; }

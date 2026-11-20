@@ -65,6 +65,15 @@
                 <label class="bench-mode" for="bench">发动机模式
                     <select id="bench"><option value="load">按扭矩和负载变速</option><option value="dyno">定转速试验台</option></select>
                 </label>
+                <label class="bench-mode" for="turbo-preset">双容积涡轮预设
+                    <select id="turbo-preset">
+                        <option value="quick">小涡轮 · 低转响应</option>
+                        <option value="balanced" selected>中型涡轮 · 均衡</option>
+                        <option value="highFlow">大涡轮 · 高转流量</option>
+                        <option value="custom" disabled>自定义</option>
+                    </select>
+                    <span class="preset-note">切换预设会重放当前松油工况。</span>
+                </label>
                 <div id="settings"></div>
                 <p class="scope-note">对照移植了现版 V2 的气路和转子计算。两边共用简化发动机，ALS 关闭。</p>
             </aside>

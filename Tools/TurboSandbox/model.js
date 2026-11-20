@@ -8,21 +8,32 @@ const TurboSandbox = (() => {
     const AIR_R = 287.05;
     const AIR_GAMMA = 1.4;
     const AIR_CP = AIR_R * AIR_GAMMA / (AIR_GAMMA - 1);
+    const REFERENCE_INLET_PRESSURE = 101325;
+    const REFERENCE_INLET_TEMPERATURE = 288.15;
     const RAD_PER_RPM = 2 * Math.PI / 60;
     const T95 = -Math.log(0.05);
     const DT = 0.001;
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const square = value => value * value;
 
+    // Generic components for the bench. These values do not describe specific commercial turbos.
+    const presets = Object.freeze({
+        quick: Object.freeze({ freeFlow: 0.23, headRatio: 2.65, rotorEnergy: 650, exhaustEnergy: 165,
+            compressorEfficiency: 0.69, rotorCoast: 0.85 }),
+        balanced: Object.freeze({ freeFlow: 0.32, headRatio: 3, rotorEnergy: 2600, exhaustEnergy: 190,
+            compressorEfficiency: 0.72, rotorCoast: 1.2 }),
+        highFlow: Object.freeze({ freeFlow: 0.46, headRatio: 3.2, rotorEnergy: 8500, exhaustEnergy: 230,
+            compressorEfficiency: 0.74, rotorCoast: 1.6 })
+    });
+
     // Illustrative setup. Geometry and calibration values are editable in the UI.
     const defaults = Object.freeze({
         rpm: 4200, idleRpm: 900, redline: 7000, naTorque: 250, crankInertia: 0.32,
         load: 260, friction: 24, target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
-        ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4, referenceBoost: 1,
+        ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
-        valveTravel: 0.55, rotorEnergy: 1600, exhaustEnergy: 190, compressorEfficiency: 0.72,
-        gateKp: 2, gateKi: 7
+        valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
     });
 
     // Current C++ V2 air path, shaft, charge pipe, BOV and calibration. ALS is off.
@@ -144,14 +155,16 @@ const TurboSandbox = (() => {
         const idleFlow = Math.max(0, idleManifold) * p.idleRpm * cylinderFlowPerRpmPa;
         const idleArea = p.vacuum < 0 ? clamp(idleFlow / nozzle(ambient, idleManifold, 1, p.temperature), 0, openThrottleArea)
             : openThrottleArea;
-        const referenceBoost = p.referenceBoost * PA_PER_BAR;
-        const referenceFlow = (ambient + referenceBoost) * p.fullRpm * cylinderFlowPerRpmPa;
-        const reserve = referenceBoost * p.reserve / 100;
+        // At rated corrected speed, the parabola runs from shutoff head to unity pressure ratio.
+        // Correct the zero-head flow and shaft speed for actual inlet conditions.
+        const temperatureRatio = REFERENCE_INLET_TEMPERATURE / p.temperature;
+        const freeFlow = p.freeFlow * (ambient / REFERENCE_INLET_PRESSURE) * Math.sqrt(temperatureRatio);
+        const shutoffHead = ambient * (p.headRatio - 1);
         return { ambient, gas, cylinderFlowPerRpmPa, idleArea, openThrottleArea,
             pipePaPerKg: gas / (p.pipeVolume * LITRES_TO_M3),
             manifoldPaPerKg: gas / (p.manifoldVolume * LITRES_TO_M3),
-            head: referenceBoost + reserve, compressorResistance: reserve / square(referenceFlow),
-            rotorLoss: 2 * T95 / p.coast };
+            headPerJoule: shutoffHead * temperatureRatio / p.rotorEnergy,
+            compressorResistance: shutoffHead / square(freeFlow), rotorLoss: 2 * T95 / p.rotorCoast };
     }
 
     function physicalState(p, ambient) {
@@ -172,7 +185,7 @@ const TurboSandbox = (() => {
         const valve = p.target > 0 && p.valveArea > 0 ?
             clamp(((s.pipe - s.manifold) / PA_PER_BAR - p.valveCrack) / p.valveTravel, 0, 1) : 0;
         const valveFlow = Math.max(0, nozzle(s.pipe, c.ambient, valve * p.valveArea * CM2_TO_M2, p.temperature));
-        const head = c.head * s.energy / p.rotorEnergy;
+        const head = c.headPerJoule * s.energy;
         const compressorDifference = c.ambient + head - s.pipe;
         const compressorFlow = p.target > 0 ? pressureDrivenFlow(compressorDifference, c.compressorResistance,
             dt * c.pipePaPerKg) : 0;
@@ -183,7 +196,8 @@ const TurboSandbox = (() => {
         const error = p.target * pedal - (s.pipe - c.ambient) / PA_PER_BAR;
         const command = s.gateIntegral + p.gateKp * error;
         const gateClosed = pedal > 0 && p.target > 0 ? clamp(command, 0, 1) : 0;
-        const gateIntegral = combustion && ((error > 0 && command < 1) || (error < 0 && command > 0)) ?
+        const atRatedSpeed = s.energy >= p.rotorEnergy;
+        const gateIntegral = combustion && ((error > 0 && command < 1 && !atRatedSpeed) || (error < 0 && command > 0)) ?
             p.gateKi * error : 0;
         const turbinePower = combustion ? cylinderFlow * p.exhaustEnergy * 1000 * gateClosed : 0;
         s.pipe = p.target > 0 ? Math.max(0, s.pipe + dt * c.pipePaPerKg * (compressorFlow - valveFlow)) : c.ambient;
@@ -199,7 +213,8 @@ const TurboSandbox = (() => {
             s.pipe -= upstream * transferred;
             s.manifold += c.manifoldPaPerKg * transferred;
         }
-        s.energy = Math.max(0, s.energy + dt * (turbinePower - compressorPower - c.rotorLoss * s.energy));
+        // Ideal speed protection diverts excess turbine power at the rated energy boundary.
+        s.energy = clamp(s.energy + dt * (turbinePower - compressorPower - c.rotorLoss * s.energy), 0, p.rotorEnergy);
         s.gateIntegral = clamp(s.gateIntegral + dt * gateIntegral, 0, 1);
         s.valve = valve;
         s.boost = (s.pipe - c.ambient) / PA_PER_BAR;
@@ -267,7 +282,7 @@ const TurboSandbox = (() => {
         return { configure, reset, step, sample, warmup };
     }
 
-    return { defaults, DT, create };
+    return { defaults, presets, DT, create };
 })();
 
 if (typeof module !== "undefined") module.exports = TurboSandbox;

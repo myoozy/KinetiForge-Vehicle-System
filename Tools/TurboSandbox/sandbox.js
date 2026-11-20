@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-    const { defaults, DT, create } = TurboSandbox;
+    const { defaults, presets, DT, create } = TurboSandbox;
     const byId = id => document.getElementById(id);
     const controls = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
     const params = { ...defaults };
@@ -13,35 +13,40 @@
     const chartChannels = {
         torque: { unit: "Nm", min: -50, max: 100, interval: 100, read: engine => engine.torque },
         rpm: { unit: "RPM", min: 0, max: 2000, interval: 2000, read: engine => engine.rpm },
-        rotor: { unit: "% 各模型参考转速", min: 0, max: 100, interval: 25, read: engine => 100 * engine.rotor },
+        rotor: { unit: "% 双容积额定转速／V2 参考转速", min: 0, max: 100, interval: 25, read: engine => 100 * engine.rotor },
         valve: { unit: "%", min: 0, max: 100, interval: 25, read: engine => 100 * engine.valve }
     };
     const groups = [
-        ["工况与发动机", true, [
-            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50], ["target", "目标增压 · bar", 0, 3, 0.05],
+        ["工况", true, [
+            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50], ["target", "目标增压 · bar", 0, 3, 0.05]
+        ]],
+        ["发动机", false, [
             ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5], ["load", "参考转速负载 · Nm", 0, 800, 5],
             ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "断油转速 · RPM", 2500, 9000, 50],
             ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01], ["friction", "摩擦扭矩 · Nm", 0, 150, 1],
-            ["coast", "转子空载衰减 T95 · s", 0.1, 5, 0.05], ["vacuum", "怠速真空 · bar", -0.75, -0.01, 0.01],
-            ["fullRpm", "全增压参考引擎转速 · RPM", 1500, 8500, 50],
-            ["reserve", "压气机压力余量 · %", 5, 200, 1], ["efficiency", "增压扭矩系数", 0, 1, 0.05]
+            ["vacuum", "怠速真空 · bar", -0.75, -0.01, 0.01], ["efficiency", "增压扭矩系数", 0, 1, 0.05]
         ]],
-        ["双容积气路", true, [
+        ["双容积气路与控制", false, [
             ["pipeVolume", "增压管路容积 · L", 0.5, 24, 0.1], ["manifoldVolume", "歧管容积 · L", 0.5, 16, 0.1],
             ["throttleArea", "节气门全开有效面积 · cm²", 2, 60, 0.5], ["displacement", "发动机排量 · L", 0.5, 6, 0.1],
             ["ve", "容积效率", 0.5, 1.2, 0.01], ["ambient", "环境绝压 · bar", 0.8, 1.2, "any"],
-            ["temperature", "气体温度 · K", 250, 380, 1]
-        ]],
-        ["双容积泄压与转子", false, [
+            ["temperature", "气体温度 · K", 250, 380, 1],
             ["valveCrack", "BOV 开始开启压差 · bar", 0, 1, 0.01], ["valveTravel", "BOV 全开额外压差 · bar", 0.05, 1.5, 0.01],
-            ["valveArea", "BOV 全开面积 · cm²", 0, 12, 0.1], ["rotorEnergy", "参考转子的储能 · J", 250, 10000, 50],
-            ["referenceBoost", "压气机参考增压 · bar", 0.1, 3, 0.05],
-            ["exhaustEnergy", "可用废气能量 · kJ/kg", 30, 280, 1], ["compressorEfficiency", "压气机效率", 0.35, 0.9, 0.01],
+            ["valveArea", "BOV 全开面积 · cm²", 0, 12, 0.1],
             ["gateKp", "Wastegate 比例增益 · 1/bar", 0, 12, 0.1], ["gateKi", "Wastegate 积分增益 · 1/(bar·s)", 0, 20, 0.1]
+        ]],
+        ["双容积涡轮规格", false, [
+            ["freeFlow", "额定轴速下零压升流量 · kg/s", 0.05, 1.2, 0.01],
+            ["headRatio", "额定轴速下零流量压比", 1.2, 6, 0.05],
+            ["rotorEnergy", "额定转子储能 · J", 250, 10000, 50],
+            ["exhaustEnergy", "可用废气能量 · kJ/kg", 30, 280, 1], ["compressorEfficiency", "压气机效率", 0.35, 0.9, 0.01],
+            ["rotorCoast", "转子空载衰减 T95 · s", 0.1, 5, "any"]
         ]],
         ["仅用于 C++ V2 对照", false, [
             ["startRpm", "开始起转 · RPM", 0, 6500, 50], ["rise", "转子上升时间 · s", 0.02, 5, 0.01],
-            ["fill", "管压建立时间 · s", 0.02, 3, 0.01], ["vent", "泄压时间 · s", 0.02, 5, 0.01]
+            ["fill", "管压建立时间 · s", 0.02, 3, 0.01], ["vent", "泄压时间 · s", 0.02, 5, 0.01],
+            ["fullRpm", "全增压参考引擎转速 · RPM", 1500, 8500, 50],
+            ["coast", "转子空载衰减 T95 · s", 0.1, 5, 0.05], ["reserve", "压气机压力余量 · %", 5, 200, 1]
         ]]
     ];
 
@@ -57,6 +62,7 @@
     let sampleTicks = 0;
     let needsDraw = true;
     const dyno = () => controls.bench.value === "dyno";
+    const parameterInputs = new Map();
 
     for (const [title, open, fields] of groups) {
         const section = document.createElement("details");
@@ -71,6 +77,7 @@
             row.className = "field";
             row.append(document.createTextNode(label), input);
             Object.assign(input, { type: "number", min, max, step: increment, value: params[key], id: `param-${key}` });
+            parameterInputs.set(key, input);
             input.addEventListener("change", () => {
                 if (input.value === "" || !Number.isFinite(input.valueAsNumber)) {
                     input.value = params[key];
@@ -78,6 +85,7 @@
                 }
                 params[key] = Math.min(max, Math.max(min, input.valueAsNumber));
                 input.value = params[key];
+                if (Object.hasOwn(presets.balanced, key)) controls["turbo-preset"].value = "custom";
                 sim.configure(params);
                 needsDraw = true;
             });
@@ -196,6 +204,16 @@
     controls.lift.addEventListener("blur", endLift);
     window.addEventListener("blur", endLift);
     controls.replay.addEventListener("click", startReplay);
+    controls["turbo-preset"].addEventListener("change", event => {
+        const preset = presets[event.target.value];
+        if (!preset) return;
+        for (const [key, value] of Object.entries(preset)) {
+            params[key] = value;
+            parameterInputs.get(key).value = value;
+        }
+        sim.configure(params);
+        startReplay();
+    });
     controls.pause.addEventListener("click", () => changePaused(!paused));
     controls.step.addEventListener("click", step);
     controls.reset.addEventListener("click", () => {
