@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>涡轮试验台 · KinetiForge</title>
+    <link rel="stylesheet" href="sandbox.css">
+    <script defer src="model.js"></script>
+    <script defer src="sandbox.js"></script>
+</head>
+<body>
+    <main>
+        <header class="masthead">
+            <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
+            <div class="clock"><span id="clock" aria-label="仿真时间">0.000 s</span><span id="run-state" role="status">运行中 · 固定步长 1 ms</span></div>
+        </header>
+
+        <div class="workbench">
+            <div class="scope">
+                <section class="panel controls" aria-label="仿真控制">
+                    <div class="transport">
+                        <button id="replay" class="primary" type="button">重放松油再踩</button>
+                        <button id="pause" type="button">暂停</button>
+                        <button id="step" type="button" disabled>单步 1 ms</button>
+                        <button id="reset" type="button">冷态重置</button>
+                    </div>
+                    <div class="pedal-row">
+                        <div><label for="pedal">油门</label> <output id="pedal-value" for="pedal">100%</output></div>
+                        <input id="pedal" type="range" min="0" max="100" value="100">
+                        <button id="lift" type="button">按住松油</button>
+                    </div>
+                    <div class="scenario">
+                        <label>重放松油 <input id="lift-duration" type="number" min="0.02" max="5" step="0.01" value="0.45"> s</label>
+                        <label>松到 <input id="lift-pedal" type="number" min="0" max="99" step="1" value="0"> %</label>
+                        <label>时间窗 <select id="window"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option><option value="16">16 s</option></select></label>
+                    </div>
+                </section>
+
+                <section class="panel chart-panel" aria-labelledby="pressure-heading">
+                    <header class="chart-heading">
+                        <div><h2 id="pressure-heading">进气压力</h2><p>相对环境的表压 · bar</p></div>
+                        <label class="toggle"><input type="checkbox" id="compare" checked> 叠加 C++ V2 对照</label>
+                    </header>
+                    <div class="legend" id="pressure-legend"></div>
+                    <canvas id="pressure-chart" role="img" aria-label="节气门前管压与节气门后歧管压力的时间曲线"></canvas>
+                    <div class="chart-caption" id="pressure-cursor">移动指针读取历史时刻</div>
+                </section>
+
+                <section class="panel chart-panel" aria-labelledby="engine-heading">
+                    <header class="chart-heading">
+                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">Nm</p></div>
+                        <label class="sr-only" for="channel">发动机图表信号</label>
+                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm">发动机转速</option><option value="rotor">转子转速</option><option value="valve">BOV 开度</option></select>
+                    </header>
+                    <div class="legend" id="engine-legend"></div>
+                    <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
+                </section>
+            </div>
+
+            <aside class="panel setup" aria-labelledby="setup-heading">
+                <h2 id="setup-heading">试验设置</h2>
+                <label class="bench-mode" for="bench">发动机模式
+                    <select id="bench"><option value="dyno">定转速试验台</option><option value="load">按扭矩和负载变速</option></select>
+                </label>
+                <div id="settings"></div>
+                <p class="scope-note">对照移植了现版 V2 的气路和转子计算。两边共用简化发动机，ALS 关闭。</p>
+            </aside>
+        </div>
+    </main>
+</body>
+</html>

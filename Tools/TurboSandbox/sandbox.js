@@ -1,0 +1,405 @@
+/* Copyright (c) 2026 Zhengyi Miao (github.com/myoozy) */
+"use strict";
+
+(() => {
+    const { defaults, DT, create } = TurboSandbox;
+    const byId = id => document.getElementById(id);
+    const controls = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
+    const params = { ...defaults };
+    const sim = create(params);
+    const SAMPLE_TICKS = 4;
+    const HISTORY_SECONDS = 16;
+    const colors = { pipe: "#6ee5ce", manifold: "#87aaff", v2Pipe: "#ffc681", v2Manifold: "#eca8d3" };
+    const chartChannels = {
+        torque: { unit: "Nm", min: -50, max: 100, interval: 100, read: engine => engine.torque },
+        rpm: { unit: "RPM", min: 0, max: 2000, interval: 2000, read: engine => engine.rpm },
+        rotor: { unit: "% 各模型参考转速", min: 0, max: 100, interval: 25, read: engine => 100 * engine.rotor },
+        valve: { unit: "%", min: 0, max: 100, interval: 25, read: engine => 100 * engine.valve }
+    };
+    const groups = [
+        ["工况与发动机", true, [
+            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50], ["target", "目标增压 · bar", 0, 3, 0.05],
+            ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5], ["load", "参考转速负载 · Nm", 0, 800, 5],
+            ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "断油转速 · RPM", 2500, 9000, 50],
+            ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01], ["friction", "摩擦扭矩 · Nm", 0, 150, 1],
+            ["coast", "转子空载衰减 T95 · s", 0.1, 5, 0.05], ["vacuum", "怠速真空 · bar", -0.75, -0.01, 0.01],
+            ["fullRpm", "全增压参考引擎转速 · RPM", 1500, 8500, 50],
+            ["reserve", "压气机压力余量 · %", 5, 200, 1], ["efficiency", "增压扭矩系数", 0, 1, 0.05]
+        ]],
+        ["双容积气路", true, [
+            ["pipeVolume", "增压管路容积 · L", 0.5, 24, 0.1], ["manifoldVolume", "歧管容积 · L", 0.5, 16, 0.1],
+            ["throttleArea", "节气门全开有效面积 · cm²", 2, 60, 0.5], ["displacement", "发动机排量 · L", 0.5, 6, 0.1],
+            ["ve", "容积效率", 0.5, 1.2, 0.01], ["ambient", "环境绝压 · bar", 0.8, 1.2, "any"],
+            ["temperature", "气体温度 · K", 250, 380, 1]
+        ]],
+        ["双容积泄压与转子", false, [
+            ["valveCrack", "BOV 开始开启压差 · bar", 0, 1, 0.01], ["valveTravel", "BOV 全开额外压差 · bar", 0.05, 1.5, 0.01],
+            ["valveArea", "BOV 全开面积 · cm²", 0, 12, 0.1], ["rotorEnergy", "参考转子的储能 · J", 250, 10000, 50],
+            ["referenceBoost", "压气机参考增压 · bar", 0.1, 3, 0.05],
+            ["exhaustEnergy", "可用废气能量 · kJ/kg", 30, 280, 1], ["compressorEfficiency", "压气机效率", 0.35, 0.9, 0.01],
+            ["gateKp", "Wastegate 比例增益 · 1/bar", 0, 12, 0.1], ["gateKi", "Wastegate 积分增益 · 1/(bar·s)", 0, 20, 0.1]
+        ]],
+        ["仅用于 C++ V2 对照", false, [
+            ["startRpm", "开始起转 · RPM", 0, 6500, 50], ["rise", "转子上升时间 · s", 0.02, 5, 0.01],
+            ["fill", "管压建立时间 · s", 0.02, 3, 0.01], ["vent", "泄压时间 · s", 0.02, 5, 0.01]
+        ]]
+    ];
+
+    let history = [];
+    let latest;
+    let pedal = 1;
+    let paused = false;
+    let replay;
+    let restorePedal;
+    let hover;
+    let previousFrame;
+    let timeDebt = 0;
+    let sampleTicks = 0;
+    let needsDraw = true;
+    const dyno = () => controls.bench.value === "dyno";
+
+    for (const [title, open, fields] of groups) {
+        const section = document.createElement("details");
+        const heading = document.createElement("summary");
+        const body = document.createElement("div");
+        section.open = open;
+        heading.textContent = title;
+        body.className = "fields";
+        for (const [key, label, min, max, increment] of fields) {
+            const row = document.createElement("label");
+            const input = document.createElement("input");
+            row.className = "field";
+            row.append(document.createTextNode(label), input);
+            Object.assign(input, { type: "number", min, max, step: increment, value: params[key], id: `param-${key}` });
+            input.addEventListener("change", () => {
+                if (input.value === "" || !Number.isFinite(input.valueAsNumber)) {
+                    input.value = params[key];
+                    return;
+                }
+                params[key] = Math.min(max, Math.max(min, input.valueAsNumber));
+                input.value = params[key];
+                sim.configure(params);
+                needsDraw = true;
+            });
+            body.append(row);
+        }
+        section.append(heading, body);
+        controls.settings.append(section);
+    }
+
+    function setPedal(value) {
+        pedal = value;
+        controls.pedal.value = 100 * value;
+        controls["pedal-value"].value = `${Math.round(100 * value)}%`;
+        needsDraw = true;
+    }
+
+    function renderStatus() {
+        const status = paused ? "已暂停" : replay ? "重放松油再踩" : "运行中";
+        controls["run-state"].textContent = `${status} · 固定步长 1 ms`;
+        controls.pause.textContent = paused ? "继续" : "暂停";
+        controls.step.disabled = !paused;
+    }
+
+    function changePaused(value) {
+        paused = value;
+        timeDebt = 0;
+        renderStatus();
+    }
+
+    function endReplay() {
+        if (!replay) return;
+        replay = undefined;
+        renderStatus();
+    }
+
+    function resetHistory() {
+        latest = sim.sample(pedal);
+        history = [latest];
+        sampleTicks = 0;
+        timeDebt = 0;
+        hover = undefined;
+        needsDraw = true;
+    }
+
+    function boundedInput(input, fallback) {
+        const value = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : fallback;
+        const bounded = Math.min(+input.max, Math.max(+input.min, value));
+        input.value = bounded;
+        return bounded;
+    }
+
+    function startReplay() {
+        restorePedal = undefined;
+        controls.lift.classList.remove("held");
+        setPedal(1);
+        sim.reset();
+        sim.warmup(8, 1, dyno());
+        replay = { start: Math.round(1 / DT), end: Math.round((1 + boundedInput(controls["lift-duration"], 0.45)) / DT),
+            pedal: boundedInput(controls["lift-pedal"], 0) / 100, phase: "hold" };
+        resetHistory();
+        changePaused(false);
+    }
+
+    function step() {
+        const tick = Math.round(latest.time / DT);
+        if (replay && replay.phase === "hold" && tick >= replay.start) {
+            setPedal(replay.pedal);
+            replay.phase = "lift";
+        }
+        if (replay && tick >= replay.end) {
+            setPedal(1);
+            endReplay();
+        }
+        sim.step(pedal, dyno());
+        latest = sim.sample(pedal);
+        if (++sampleTicks === SAMPLE_TICKS) {
+            sampleTicks = 0;
+            history.push(latest);
+            const limit = Math.ceil(HISTORY_SECONDS / (SAMPLE_TICKS * DT)) + 2;
+            if (history.length > limit) history.shift();
+        }
+        needsDraw = true;
+    }
+
+    function startLift() {
+        if (restorePedal !== undefined) return;
+        endReplay();
+        restorePedal = pedal;
+        controls.lift.classList.add("held");
+        setPedal(0);
+    }
+
+    function endLift() {
+        if (restorePedal === undefined) return;
+        setPedal(restorePedal);
+        restorePedal = undefined;
+        controls.lift.classList.remove("held");
+    }
+
+    controls.pedal.addEventListener("input", () => {
+        endReplay();
+        setPedal(controls.pedal.valueAsNumber / 100);
+    });
+    controls.lift.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        controls.lift.setPointerCapture(event.pointerId);
+        startLift();
+    });
+    controls.lift.addEventListener("lostpointercapture", endLift);
+    controls.lift.addEventListener("keydown", event => {
+        if (event.key !== " " && event.key !== "Enter") return;
+        event.preventDefault();
+        startLift();
+    });
+    controls.lift.addEventListener("keyup", endLift);
+    controls.lift.addEventListener("blur", endLift);
+    window.addEventListener("blur", endLift);
+    controls.replay.addEventListener("click", startReplay);
+    controls.pause.addEventListener("click", () => changePaused(!paused));
+    controls.step.addEventListener("click", step);
+    controls.reset.addEventListener("click", () => {
+        endReplay();
+        endLift();
+        setPedal(0);
+        sim.reset();
+        resetHistory();
+    });
+    controls.bench.addEventListener("change", () => {
+        endReplay();
+        sim.reset();
+        resetHistory();
+    });
+    for (const id of ["compare", "window", "channel"]) {
+        controls[id].addEventListener("change", () => { needsDraw = true; });
+    }
+
+    const pressureChart = byId("pressure-chart");
+    const engineChart = byId("engine-chart");
+    const pressureContext = pressureChart.getContext("2d");
+    const engineContext = engineChart.getContext("2d");
+    const margins = { left: 47, top: 7, right: 12, bottom: 25 };
+
+    function series(name, color, read, dashed = false) {
+        return { name, color, read, dashed };
+    }
+
+    function legend(element, traces, sample, decimals) {
+        const parts = traces.map(trace => {
+            const item = document.createElement("span");
+            const swatch = document.createElement("i");
+            swatch.style.setProperty("--series", trace.color);
+            if (trace.dashed) swatch.className = "dashed";
+            item.append(swatch, document.createTextNode(`${trace.name} ${trace.read(sample).toFixed(decimals)}`));
+            return item;
+        });
+        element.replaceChildren(...parts);
+    }
+
+    function sizeContext(canvas, context) {
+        const { width, height } = canvas.getBoundingClientRect();
+        const density = window.devicePixelRatio || 1;
+        const w = Math.round(width * density);
+        const h = Math.round(height * density);
+        if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+        }
+        context.setTransform(density, 0, 0, density, 0, 0);
+        context.clearRect(0, 0, width, height);
+        return { width, height };
+    }
+
+    function drawChart(canvas, context, view, traces, low, high, interval, cursor) {
+        const { width, height } = sizeContext(canvas, context);
+        const { left, top } = margins;
+        const right = width - margins.right;
+        const bottom = height - margins.bottom;
+        const x = time => left + (right - left) * (time - view.start) / (view.end - view.start);
+        const y = value => bottom - (bottom - top) * (value - low) / (high - low);
+        const segment = (x1, y1, x2, y2) => {
+            context.beginPath();
+            context.moveTo(x1, y1);
+            context.lineTo(x2, y2);
+            context.stroke();
+        };
+
+        context.font = "11px Consolas, monospace";
+        context.lineWidth = 1;
+        context.fillStyle = "#9eb0bd";
+        context.textAlign = "right";
+        const yInterval = (high - low) / interval > 8 ? interval * Math.ceil((high - low) / interval / 8) : interval;
+        for (let value = Math.ceil(low / yInterval) * yInterval; value <= high; value += yInterval) {
+            const position = y(value);
+            context.strokeStyle = value === 0 ? "#657984" : "#34434e";
+            segment(left, position, right, position);
+            const label = Number.isInteger(value) && interval >= 1 ? value.toString() : value.toFixed(1);
+            context.fillText(label, left - 7, position + 4);
+        }
+        context.textAlign = "center";
+        context.strokeStyle = "#34434e";
+        const seconds = view.end - view.start;
+        const tick = seconds / (width < 465 ? 4 : 8);
+        for (let time = Math.ceil(view.start / tick) * tick; time <= view.end; time += tick) {
+            const position = x(time);
+            segment(position, top, position, bottom);
+            if (position <= right - 4) context.fillText(`${time.toFixed(tick < 1 ? 2 : 0)}s`, position, height - 7);
+        }
+
+        context.save();
+        context.beginPath();
+        context.rect(left, top, right - left, bottom - top);
+        context.clip();
+        context.fillStyle = "#ffc68114";
+        let liftStart;
+        for (const point of view.points) {
+            if (point.pedal < 0.99 && liftStart === undefined) liftStart = point.time;
+            if (point.pedal >= 0.99 && liftStart !== undefined) {
+                context.fillRect(x(liftStart), top, x(point.time) - x(liftStart), bottom - top);
+                liftStart = undefined;
+            }
+        }
+        if (liftStart !== undefined) context.fillRect(x(liftStart), top, x(latest.time) - x(liftStart), bottom - top);
+
+        for (const trace of traces) {
+            context.strokeStyle = trace.color;
+            context.lineWidth = trace.dashed ? 1.4 : 2;
+            context.setLineDash(trace.dashed ? [5, 4] : []);
+            context.beginPath();
+            for (let i = 0; i < view.points.length; i++) {
+                const point = view.points[i];
+                if (i === 0) context.moveTo(x(point.time), y(trace.read(point)));
+                else context.lineTo(x(point.time), y(trace.read(point)));
+            }
+            context.stroke();
+            if (cursor) {
+                context.fillStyle = trace.color;
+                context.beginPath();
+                context.arc(x(cursor.time), y(trace.read(cursor)), 3, 0, 2 * Math.PI);
+                context.fill();
+            }
+        }
+        if (cursor) {
+            context.strokeStyle = "#b8c8d4";
+            context.lineWidth = 1;
+            context.setLineDash([3, 3]);
+            segment(x(cursor.time), top, x(cursor.time), bottom);
+        }
+        context.restore();
+    }
+
+    function render() {
+        const seconds = +controls.window.value;
+        const end = Math.max(seconds, latest.time);
+        const start = end - seconds;
+        const points = history.filter(point => point.time >= start - SAMPLE_TICKS * DT);
+        if (points[points.length - 1] !== latest) points.push(latest);
+        const view = { points, start, end };
+        let cursor;
+        if (hover !== undefined) {
+            const time = start + seconds * hover;
+            if (time <= latest.time) cursor = points.reduce((best, point) =>
+                Math.abs(point.time - time) < Math.abs(best.time - time) ? point : best);
+        }
+        const sample = cursor || latest;
+        const pressureTraces = [series("管压", colors.pipe, point => point.physical.boost),
+            series("歧管压力", colors.manifold, point => point.physical.manifold)];
+        const channel = chartChannels[controls.channel.value];
+        const engineTraces = [series("双容积", colors.pipe, point => channel.read(point.physical))];
+        if (controls.compare.checked) {
+            pressureTraces.push(series("V2 管压", colors.v2Pipe, point => point.v2.boost, true),
+                series("V2 歧管", colors.v2Manifold, point => point.v2.manifold, true));
+            engineTraces.push(series("V2 对照", colors.v2Pipe, point => channel.read(point.v2), true));
+        }
+
+        let pressureHigh = Math.max(0.5, params.target);
+        let engineHigh = channel.max;
+        let engineLow = channel.min;
+        for (const point of points) {
+            for (const trace of pressureTraces) pressureHigh = Math.max(pressureHigh, trace.read(point));
+            for (const trace of engineTraces) {
+                const value = trace.read(point);
+                engineHigh = Math.max(engineHigh, value);
+                engineLow = Math.min(engineLow, value);
+            }
+        }
+        controls.clock.textContent = `${latest.time.toFixed(3)} s`;
+        controls["engine-unit"].textContent = channel.unit;
+        controls["pressure-cursor"].textContent = cursor ?
+            `${cursor.time.toFixed(3)} s  ·  油门 ${(100 * cursor.pedal).toFixed(0)}%  ·  双容积 BOV ${(100 * cursor.physical.valve).toFixed(0)}%` :
+            "阴影为部分油门或松油 · 移动指针读取历史时刻";
+        legend(controls["pressure-legend"], pressureTraces, sample, 3);
+        legend(controls["engine-legend"], engineTraces, sample, 0);
+        drawChart(pressureChart, pressureContext, view, pressureTraces, -1, Math.ceil((pressureHigh + 0.05) * 2) / 2, 0.5, cursor);
+        drawChart(engineChart, engineContext, view, engineTraces, engineLow,
+            Math.ceil(engineHigh / channel.interval) * channel.interval, channel.interval, cursor);
+        needsDraw = false;
+    }
+
+    for (const canvas of [pressureChart, engineChart]) {
+        canvas.addEventListener("pointermove", event => {
+            const rect = canvas.getBoundingClientRect();
+            hover = Math.max(0, Math.min(1, (event.clientX - rect.left - margins.left) /
+                (rect.width - margins.left - margins.right)));
+            needsDraw = true;
+        });
+        canvas.addEventListener("pointerleave", () => { hover = undefined; needsDraw = true; });
+    }
+    new ResizeObserver(() => { needsDraw = true; }).observe(pressureChart);
+
+    function frame(now) {
+        if (!paused && previousFrame !== undefined) {
+            timeDebt += Math.min((now - previousFrame) / 1000, 0.1);
+            while (timeDebt >= DT) {
+                step();
+                timeDebt -= DT;
+            }
+        }
+        if (needsDraw) render();
+        previousFrame = now;
+        requestAnimationFrame(frame);
+    }
+
+    startReplay();
+    requestAnimationFrame(frame);
+})();
