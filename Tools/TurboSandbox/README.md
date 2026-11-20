@@ -5,7 +5,7 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 - **重放松油再踩** starts both models from the same eight-second full-throttle preconditioning procedure. After one simulated second it applies the selected lift depth and duration, then reapplies full throttle.
 - Drag the pedal or hold **按住松油** for live input. Pause to inspect a transient or advance it one millisecond at a time. Manual input cancels the replay.
 - **按扭矩和负载变速** is the default. It integrates two separate crank speeds against the same RPM-dependent load curve. The header shows live dual-volume RPM, and the lower chart starts with both engine speeds. **定转速试验台** holds the same RPM for both models to isolate the turbo response.
-- Choose a generic small, medium or large turbo and set the requested boost. Changing presets restarts the lift replay. The hardware values are editable under **双容积涡轮规格**. A manual hardware edit switches the selector to **自定义**.
+- Choose a generic small, medium or large turbo and set the requested boost. Changing presets restarts the lift replay. The main hardware values and tuning notes are under **自定义涡轮**. **涡轮高级规格** contains the remaining values. A manual hardware edit switches the selector to **自定义**.
 
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 

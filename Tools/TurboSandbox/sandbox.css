@@ -79,6 +79,7 @@ summary { cursor: pointer; font-size: .87rem; font-weight: 620; }
 .fields { display: grid; gap: 6px; padding-top: 9px; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 5px; align-items: center; font-size: .78rem; }
 .field input { min-height: 32px; padding-left: 7px; }
+.field-help { grid-column: 1 / -1; margin: 0 0 5px; color: var(--muted); font-size: .75rem; line-height: 1.45; }
 .scope-note { color: var(--muted); font-size: .75rem; line-height: 1.5; margin-top: 5px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

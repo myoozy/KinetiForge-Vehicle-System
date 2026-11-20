@@ -18,7 +18,16 @@
     };
     const groups = [
         ["工况", true, [
-            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50], ["target", "目标增压 · bar", 0, 3, 0.05]
+            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50],
+            ["target", "目标增压 · bar", 0, 3, 0.05, "全油门时希望达到的管压。实际能到多少，还看涡轮和发动机转速。"]
+        ]],
+        ["自定义涡轮", true, [
+            ["freeFlow", "高转供气能力 · kg/s", 0.05, 1.2, 0.01,
+                "高转管压掉得太多，先试着调大。数值是额定轴速、零压升时的参考流量。"],
+            ["headRatio", "建压能力 · 压比", 1.2, 6, 0.05,
+                "同样的涡轮转速下，调大后能把空气压得更紧。数值是额定轴速、零流量时的压比。"],
+            ["rotorEnergy", "转子储能 · J", 250, 10000, 50,
+                "调大后，起压通常更慢。短暂松油时，压气机负载相同的情况下转子掉速也更慢。"]
         ]],
         ["发动机", false, [
             ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5], ["load", "参考转速负载 · Nm", 0, 800, 5],
@@ -31,14 +40,15 @@
             ["throttleArea", "节气门全开有效面积 · cm²", 2, 60, 0.5], ["displacement", "发动机排量 · L", 0.5, 6, 0.1],
             ["ve", "容积效率", 0.5, 1.2, 0.01], ["ambient", "环境绝压 · bar", 0.8, 1.2, "any"],
             ["temperature", "气体温度 · K", 250, 380, 1],
-            ["valveCrack", "BOV 开始开启压差 · bar", 0, 1, 0.01], ["valveTravel", "BOV 全开额外压差 · bar", 0.05, 1.5, 0.01],
-            ["valveArea", "BOV 全开面积 · cm²", 0, 12, 0.1],
+            ["valveCrack", "BOV 开始开启压差 · bar", 0, 1, 0.01,
+                "调小后，松油时泄压阀更早开始打开。"],
+            ["valveTravel", "BOV 全开额外压差 · bar", 0.05, 1.5, 0.01,
+                "从刚开到全开还要增加多少压差。调小后，阀在同样压差下开得更大。"],
+            ["valveArea", "BOV 全开面积 · cm²", 0, 12, 0.1,
+                "调大后，全开时排气更快，松油尖峰通常更低，补油时可能剩得更少。"],
             ["gateKp", "Wastegate 比例增益 · 1/bar", 0, 12, 0.1], ["gateKi", "Wastegate 积分增益 · 1/(bar·s)", 0, 20, 0.1]
         ]],
-        ["双容积涡轮规格", false, [
-            ["freeFlow", "额定轴速下零压升流量 · kg/s", 0.05, 1.2, 0.01],
-            ["headRatio", "额定轴速下零流量压比", 1.2, 6, 0.05],
-            ["rotorEnergy", "额定转子储能 · J", 250, 10000, 50],
+        ["涡轮高级规格", false, [
             ["exhaustEnergy", "可用废气能量 · kJ/kg", 30, 280, 1], ["compressorEfficiency", "压气机效率", 0.35, 0.9, 0.01],
             ["rotorCoast", "转子空载衰减 T95 · s", 0.1, 5, "any"]
         ]],
@@ -71,12 +81,23 @@
         section.open = open;
         heading.textContent = title;
         body.className = "fields";
-        for (const [key, label, min, max, increment] of fields) {
-            const row = document.createElement("label");
+        for (const [key, label, min, max, increment, description] of fields) {
+            const row = document.createElement("div");
+            const fieldLabel = document.createElement("label");
             const input = document.createElement("input");
             row.className = "field";
-            row.append(document.createTextNode(label), input);
             Object.assign(input, { type: "number", min, max, step: increment, value: params[key], id: `param-${key}` });
+            fieldLabel.htmlFor = input.id;
+            fieldLabel.textContent = label;
+            row.append(fieldLabel, input);
+            if (description) {
+                const help = document.createElement("p");
+                help.id = `${input.id}-help`;
+                help.className = "field-help";
+                help.textContent = description;
+                input.setAttribute("aria-describedby", help.id);
+                row.append(help);
+            }
             parameterInputs.set(key, input);
             input.addEventListener("change", () => {
                 if (input.value === "" || !Number.isFinite(input.valueAsNumber)) {
