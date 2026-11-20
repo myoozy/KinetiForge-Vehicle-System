@@ -12,7 +12,10 @@
     <main>
         <header class="masthead">
             <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
-            <div class="clock"><span id="clock" aria-label="仿真时间">0.000 s</span><span id="run-state" role="status">运行中 · 固定步长 1 ms</span></div>
+            <div class="clock">
+                <div class="clock-readouts"><span id="live-rpm" aria-label="双容积发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
+                <span id="run-state" role="status">运行中 · 固定步长 1 ms</span>
+            </div>
         </header>
 
         <div class="workbench">
@@ -48,9 +51,9 @@
 
                 <section class="panel chart-panel" aria-labelledby="engine-heading">
                     <header class="chart-heading">
-                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">Nm</p></div>
+                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">RPM</p></div>
                         <label class="sr-only" for="channel">发动机图表信号</label>
-                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm">发动机转速</option><option value="rotor">转子转速</option><option value="valve">BOV 开度</option></select>
+                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm" selected>发动机转速</option><option value="rotor">转子转速</option><option value="valve">BOV 开度</option></select>
                     </header>
                     <div class="legend" id="engine-legend"></div>
                     <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
@@ -60,7 +63,7 @@
             <aside class="panel setup" aria-labelledby="setup-heading">
                 <h2 id="setup-heading">试验设置</h2>
                 <label class="bench-mode" for="bench">发动机模式
-                    <select id="bench"><option value="dyno">定转速试验台</option><option value="load">按扭矩和负载变速</option></select>
+                    <select id="bench"><option value="load">按扭矩和负载变速</option><option value="dyno">定转速试验台</option></select>
                 </label>
                 <div id="settings"></div>
                 <p class="scope-note">对照移植了现版 V2 的气路和转子计算。两边共用简化发动机，ALS 关闭。</p>

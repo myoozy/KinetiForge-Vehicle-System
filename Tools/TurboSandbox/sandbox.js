@@ -363,6 +363,7 @@
                 engineLow = Math.min(engineLow, value);
             }
         }
+        controls["live-rpm"].textContent = `${Math.round(latest.physical.rpm)} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
         controls["engine-unit"].textContent = channel.unit;
         controls["pressure-cursor"].textContent = cursor ?

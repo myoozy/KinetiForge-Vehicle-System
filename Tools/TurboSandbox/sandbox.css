@@ -40,7 +40,10 @@ input[aria-invalid="true"] { border-color: #ff8e7e; }
 .masthead { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .brand { color: var(--aqua); letter-spacing: .16em; font-size: .72rem; font-weight: 740; margin-bottom: 6px; }
 .clock { display: grid; gap: 3px; text-align: right; color: var(--muted); font-size: .79rem; }
-#clock { color: #edf3f6; font: 1.45rem Consolas, monospace; white-space: nowrap; }
+.clock-readouts { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 2px 14px; font: clamp(1rem, 2.8vw, 1.45rem) Consolas, monospace; }
+.clock-readouts span { white-space: nowrap; }
+#live-rpm { color: var(--aqua); }
+#clock { color: #edf3f6; }
 .workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(285px, 325px); align-items: start; gap: 15px; }
 .scope { min-width: 0; display: grid; gap: 15px; }
 .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 13px; min-width: 0; }
