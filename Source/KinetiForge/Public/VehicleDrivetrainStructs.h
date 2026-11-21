@@ -107,11 +107,11 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 {
 	GENERATED_BODY()
 
-	/** Energy stored by the rotor at the model's 100% shaft speed, in kJ. More energy slows spool-up and coast-down. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.001"))
+	/** Energy stored at maximum shaft speed. Increasing this slows both build-up and spin-down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.001", DisplayName = "Rotor Energy at Max Speed (kJ)"))
 	float RatedRotorEnergyKJ = 2.6f;
-	/** Corrected kg/s at the model's 100% shaft speed and unity pressure ratio. More flow supports more boost at high air demand. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01"))
+	/** Reference airflow at maximum shaft speed with equal inlet and outlet pressures. Raise this if boost falls at high RPM with the shaft at its limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Compressor Flow Capacity (kg/s)"))
 	float CompressorFlowKgPerSec = 0.32f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
@@ -120,7 +120,8 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	float VolumetricEfficiency = 0.9f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
 	float ChargePipeLitres = 4.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
+	/** Kept for existing Blueprint data. Manifold pressure now follows the balance of throttle and cylinder flow. */
+	UPROPERTY(BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (DeprecatedProperty, DeprecationMessage = "Manifold volume is no longer used to calculate manifold pressure."))
 	float ManifoldLitres = 2.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
 	float ThrottleAreaCm2 = 24.f;
@@ -137,8 +138,8 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	/** Gas volume between the exhaust valves and the turbine/wastegate in litres. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
 	float ExhaustManifoldLitres = 2.f;
-	/** Effective turbine inlet flow area in cm². A smaller area raises exhaust backpressure. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
+	/** A smaller exhaust opening can build boost sooner and increases exhaust backpressure. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Turbine Flow Area (cm²)"))
 	float TurbineAreaCm2 = 5.f;
 	/** Effective bypass area in cm² with the wastegate fully open. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0"))
@@ -175,7 +176,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 
 	/**
 	* Target gauge pressure in bar. Dual Volume regulates at the manifold, V2 at the charge pipe.
-	* so stored air and shaft inertia can cause brief overshoot. Increase for a higher boost target.
+	* Airflow and shaft power limit the boost the turbo can achieve.
 	* Zero disables the turbo.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
@@ -362,7 +363,6 @@ struct FVehicleDualVolumeTurboCalibration
 	float IdleArea = 0.f;
 	float ThrottleArea = 0.f;
 	float PipePaPerKg = 0.f;
-	float ManifoldPaPerKg = 0.f;
 	float ExhaustVolume = 0.f;
 	float TurbineArea = 0.f;
 	float WastegateArea = 0.f;

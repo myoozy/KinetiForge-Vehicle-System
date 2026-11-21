@@ -38,6 +38,11 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 		&& FMath::IsNearlyEqual(RatedPoint.PumpingTorque, State.PumpingTorque, 2.f));
 
 	const auto FullThrottle = State;
+	VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, 0.f, false, 0.f, bValveEvent);
+	TestTrue(TEXT("The manifold immediately follows a closed throttle while pipe air and shaft energy persist"),
+		VehicleDualVolumeTurbo::ManifoldBoost(State) < 0.f && State.ChargeBoost == FullThrottle.ChargeBoost
+		&& State.RotorEnergy == FullThrottle.RotorEnergy);
+
 	const auto CheckLift = [&](float Duration, float& OutRotorSpeed)
 	{
 		State = FullThrottle;

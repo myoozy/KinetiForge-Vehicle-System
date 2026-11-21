@@ -32,6 +32,10 @@ The assembly updates automatically by default. For standalone wheel or axle comp
 
 Class or property names may change between releases. Before opening an upgraded project, back it up and copy the complete `[CoreRedirects]` section from the plugin's `Config/DefaultEngine.ini` into the project's `Config/DefaultEngine.ini` (create the project file if needed). Open the project and resolve any reported asset errors; then inspect and resave affected assets. Many configuration properties are now `protected`; use their corresponding `SetXXXX` functions when Blueprint access requires it.
 
+### Tuning the TCR turbo
+
+The `BP_TCR` example uses **Dual Volume**. Start with **Max Boost Pressure** on `BP_TCREngine`, then check the actual boost on a full-throttle pull under load. If boost falls at high RPM and the shaft reaches 100%, increase **Compressor Flow Capacity**. If boost eventually reaches the target but takes too long, try less **Rotor Energy at Max Speed**. **Turbine Flow Area** affects how early it can build boost and how much exhaust backpressure it creates. See the [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) for the pressure and shaft-speed readouts.
+
 ### Trying Turbo V2
 
 Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2 (Experimental)` in **Turbo Config → Turbo Model** to try the new solver. The engine keeps its existing boost, RPM, and timing values. V2 adds `PressureBuildDuration` (pipe filling, default 0.1 s) and `RotorCoastDuration` (shaft slowdown under bearing drag, default 1.2 s). `SpoolUpDuration` describes shaft rise, and `PressureDecayDuration` describes pipe venting during a reference throttle lift. V2 runs its timing calibrations within 0.01–10 seconds.

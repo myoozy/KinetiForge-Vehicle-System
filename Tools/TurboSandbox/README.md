@@ -17,11 +17,21 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 - The high-speed test reports the steady full-throttle manifold gauge pressure supported by the compressor at its shaft-speed limit and the selected engine RPM. The live engine also needs sufficient turbine power to sustain this point. Changing the flow scale or boost request can change the measured rise time.
 - **用实物压气机图上的一点标定** provides another way to set the same flow scale. Read corrected flow and pressure ratio from the map speed line chosen as the analytic curve's rated speed. The current zero-flow pressure ratio sets the rest of the curve. One working point anchors the curve locally.
 
-## Unreal vehicle setup
+## Tuning the turbo in Unreal
 
-`BP_TCR` uses Dual Volume through `BP_TCREngine`. In the engine component, set **Turbo Model** to **Dual Volume**, then set **Max Boost Pressure**, **Rated Rotor Energy KJ**, and **Compressor Flow Kg Per Sec**. The sandbox can fit the two hardware values at a chosen engine speed. Copy the resulting kJ and kg/s values into the engine component. `GetIntakeManifoldPressure` gives the pressure after the throttle and `GetTurboChargePressure` gives the pressure before it, in gauge bar.
+`BP_TCR` uses the **Dual Volume** option on the engine component in `BP_TCREngine`. Start with **Max Boost Pressure**, the requested pressure after the throttle at full pedal, then adjust the hardware based on what the car does under load.
 
-The C++ exhaust path stores gas mass and energy upstream of the turbine. It models separate turbine and wastegate flow areas, and subtracts the pumping torque from the crank using intake and exhaust pressure. Spark or fuel cut changes the temperature of the gas leaving the cylinders while existing gas and motored airflow can still drive the turbine. Engine-out temperature during combustion and turbine efficiency are simplified calibrations. Dual Volume runs without anti-lag. The browser prototype still uses its earlier exhaust-drive approximation, so its fitted rise time can differ from the C++ vehicle.
+| What you see | Setting to try |
+| --- | --- |
+| Boost drops near redline and the shaft is at 100% | Increase **Compressor Flow Capacity (kg/s)**. The reference value is the airflow at maximum shaft speed with equal inlet and outlet pressures. |
+| The turbo struggles to build boost at lower RPM even after holding full throttle | Try a smaller **Turbine Flow Area (cm²)**. This raises exhaust backpressure and can improve turbine drive at lower flow. |
+| The turbo reaches the desired boost eventually but takes too long to respond | Try lowering **Rotor Energy at Max Speed (kJ)**. Less stored energy also makes the shaft slow down faster during a shift. |
+
+Read `GetIntakeManifoldPressure` for engine boost after the throttle, `GetTurboChargePressure` for boost in the pipe before it, and `GetTurboSpool` for shaft speed as a fraction of the maximum. Both pressure getters return gauge bar. A loaded pull shows steady boost capacity, and a short cut or lift followed by full pedal shows how quickly the turbo recovers.
+
+The TCR example uses a compressor flow capacity of 0.55 kg/s and a zero-flow pressure ratio of 3.6 to support its 1.5 bar target at high RPM. These are example settings for the analytic compressor curve. The fixed-RPM solver bench reached the target at 4,000, 5,000, 6,000, 6,500, and 6,900 RPM with time to build boost at each point.
+
+In the C++ model, the intake pipe stores air. Manifold pressure follows the balance between throttle flow and cylinder airflow. Existing Blueprint data can still carry the old manifold volume field. It has no effect on pressure. The exhaust still stores gas and energy, so existing gas and airflow from the moving pistons can drive the turbine briefly during spark or fuel cut. Dual Volume runs without anti-lag. Use the browser sandbox to explore tuning trends. It uses an earlier intake and exhaust approximation, so its fitted settings can give different results in Unreal.
 
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 
