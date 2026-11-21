@@ -55,7 +55,7 @@
                     <header class="chart-heading">
                         <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">RPM</p></div>
                         <label class="sr-only" for="channel">发动机图表信号</label>
-                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm" selected>发动机转速</option><option value="rotor">转子转速</option><option value="valve">BOV 开度</option></select>
+                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm" selected>发动机转速</option><option value="rotor">涡轮相对轴速</option><option value="valve">BOV 开度</option></select>
                     </header>
                     <div class="legend" id="engine-legend"></div>
                     <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
@@ -67,6 +67,7 @@
                 <label class="bench-mode" for="bench">发动机模式
                     <select id="bench"><option value="load">按扭矩和负载变速</option><option value="dyno">定转速试验台</option></select>
                 </label>
+                <div id="engine-rpm-setting" class="fields"></div>
                 <label class="bench-mode" for="turbo-preset">双容积涡轮预设
                     <select id="turbo-preset">
                         <option value="quick">小涡轮 · 低转响应</option>
@@ -78,14 +79,30 @@
                 <section class="tuning" aria-labelledby="tuning-heading">
                     <h2 id="tuning-heading">常用调教</h2>
                     <div id="tuning-settings" class="fields"></div>
-                    <p id="tuning-result" class="field-help" role="status"></p>
-                    <p id="tuning-feedback" class="field-help" role="status"></p>
                 </section>
+                <details id="calibration">
+                    <summary>按试验结果标定</summary>
+                    <p class="field-help">先选测量工况。只有应用目标时，台架才会把算出的硬件值写回常用调教。</p>
+                    <form id="rise-calibration" class="fields calibration-form">
+                        <label class="field">起压试验发动机转速 · RPM <input id="spool-test-rpm" type="number" min="1000" max="8500" step="50" value="4200" required></label>
+                        <output id="rise-result" class="field-help" aria-live="polite"></output>
+                        <label class="field">想要的起压时间 · s <input id="spool-time-goal" type="number" step="any" required></label>
+                        <button type="submit">按起压时间设定储能</button>
+                        <p id="rise-feedback" class="field-help calibration-feedback" role="status"></p>
+                    </form>
+                    <form id="flow-calibration" class="fields calibration-form">
+                        <label class="field">高转试验发动机转速 · RPM <input id="capacity-test-rpm" type="number" min="1500" max="9000" step="50" value="6500" required></label>
+                        <output id="capacity-result" class="field-help" aria-live="polite"></output>
+                        <label class="field">想要的歧管压力 · bar <input id="capacity-goal" type="number" min="-1.2" max="6" step="any" required></label>
+                        <button type="submit">按高转压力设定流量</button>
+                        <p id="capacity-feedback" class="field-help calibration-feedback" role="status"></p>
+                    </form>
+                </details>
                 <div id="settings"></div>
                 <details>
                     <summary>用实物压气机图上的一点标定</summary>
                     <form id="compressor-point" class="fields">
-                        <p class="field-help">在用作额定轴速的修正转速线上取一点。当前零流量压比设在涡轮高级规格里。</p>
+                        <p class="field-help">在你选作 100% 轴速的修正转速线上取一点。零流量压比在涡轮高级规格里。</p>
                         <label class="field">压比 <input id="map-ratio" type="number" min="1" step="any" required></label>
                         <label class="field">修正质量流量 · kg/s <input id="map-flow" type="number" min="0.001" step="any" required></label>
                         <button type="submit">按该点设定供气能力</button>

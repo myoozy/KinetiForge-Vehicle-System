@@ -6,13 +6,15 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 - Drag the pedal or hold **按住松油** for live input. Pause to inspect a transient or advance it one millisecond at a time. Manual input cancels the replay.
 - **按扭矩和负载变速** is the default. It integrates two separate crank speeds against the same RPM-dependent load curve. The header shows live dual-volume RPM, and the lower chart starts with both engine speeds. **定转速试验台** holds the same RPM for both models to isolate the turbo response.
 - **短松 0.15 s** and **长松 0.60 s** replay the same setup with different lift durations and open the rotor-speed chart. Set the lift depth independently. Select the fixed-RPM bench to compare transients at the same engine speed.
-- Start from a generic small, medium, or large turbo. The three fields under **常用调教** work on any preset. Hardware edits and calibration from a requested response switch the preset selector to **自定义**. **涡轮高级规格** exposes the underlying values, including compressor efficiency, rated rotor energy and the bearing power loss at rated speed.
+- Start from a generic small, medium, or large turbo. **常用调教** exposes requested manifold boost, rated rotor energy in kJ, and the compressor flow scale in kg/s. Hardware edits switch the preset selector to **自定义**. **涡轮高级规格** exposes values such as compressor efficiency and the bearing power loss at rated speed.
+- The relative shaft-speed chart marks the Dual Volume speed limit as 100%. The sandbox does not assign it a shaft RPM. The V2 overlay uses its own speed reference.
 
 ## Bench tuning
 
-- **目标增压** sets the full-throttle manifold gauge pressure request. The display reports the pressure reached on the selected fixed-RPM bench. The dashed V2 trace still interprets the shared setting as its original target.
-- **起压时间** is measured from a zero-to-full pedal step at the selected test RPM. It times the 10% and 90% crossings of the eventual positive manifold boost. The bench observes eight seconds after the step and requires pressure to vary by at most 0.01 bar during the final second. Editing the time calibrates rated rotor energy while holding rated bearing loss fixed.
-- **高转供气能力** is the steady full-throttle manifold gauge pressure supported by the compressor at its rated shaft speed and the selected high engine RPM. Editing it calibrates the compressor's flow scale. The live engine also needs sufficient turbine power to sustain this point. Changing the flow scale or boost request can change the measured rise time.
+- **目标增压** sets the full-throttle manifold gauge pressure request. The dashed V2 trace interprets the shared setting as its original target.
+- **按试验结果标定** contains two optional bench tests. Their RPM fields are separate from the live simulator's engine reference speed. The readouts describe the current hardware at the chosen conditions. Apply a target to write the resulting rotor energy or compressor flow back to the main tuning panel.
+- The rise-time test uses a zero-to-full pedal step at the selected fixed engine RPM. It times the 10% and 90% crossings of the eventual positive manifold boost. The bench observes eight seconds after the step and requires pressure to vary by at most 0.01 bar during the final second. Fitting the time holds rated bearing loss fixed.
+- The high-speed test reports the steady full-throttle manifold gauge pressure supported by the compressor at its shaft-speed limit and the selected engine RPM. The live engine also needs sufficient turbine power to sustain this point. Changing the flow scale or boost request can change the measured rise time.
 - **用实物压气机图上的一点标定** provides another way to set the same flow scale. Read corrected flow and pressure ratio from the map speed line chosen as the analytic curve's rated speed. The current zero-flow pressure ratio sets the rest of the curve. One working point anchors the curve locally.
 
 ## Unreal vehicle setup

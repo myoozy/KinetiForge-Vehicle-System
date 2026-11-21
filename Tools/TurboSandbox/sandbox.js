@@ -8,29 +8,27 @@
     const controls = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
     const params = { ...defaults };
     const sim = create(params);
+    const JOULES_PER_KILOJOULE = 1000;
     const SAMPLE_TICKS = 4;
     const HISTORY_SECONDS = 16;
     const colors = { pipe: "#6ee5ce", manifold: "#87aaff", v2Pipe: "#ffc681", v2Manifold: "#eca8d3" };
     const chartChannels = {
         torque: { unit: "Nm", min: -50, max: 100, interval: 100, read: engine => engine.torque },
         rpm: { unit: "RPM", min: 0, max: 2000, interval: 2000, read: engine => engine.rpm },
-        rotor: { unit: "% 双容积额定转速／V2 参考转速", min: 0, max: 100, interval: 25, read: engine => 100 * engine.rotor },
+        rotor: { unit: "双容积 100% = 轴速上限", min: 0, max: 100, interval: 25,
+            read: engine => 100 * engine.rotor },
         valve: { unit: "%", min: 0, max: 100, interval: 25, read: engine => 100 * engine.valve }
     };
     const tuningFields = [
         ["target", "目标增压 · bar", 0, 3, 0.05, "全油门时希望达到的节气门后歧管表压。"],
-        ["spoolTime", "起压时间 · s", DT, benchTest.duration, "试验转速下，从零油门踩到全油门，计歧管正增压的 10% 到 90%。"],
-        ["capacity", "高转供气能力 · bar", -1.2, 6, 0.01, "压气机在额定轴速下，能为高转全油门的发动机维持多少歧管表压。实际废气驱动不足时会更低。"]
+        ["rotorEnergy", "转子储能 · kJ", ...benchTest.rotorEnergyRange, "any",
+            "转子在 100% 轴速存了多少能量。调大后通常起转更慢、松油掉速也更慢。", JOULES_PER_KILOJOULE],
+        ["freeFlow", "压气机流量能力 · kg/s", ...benchTest.freeFlowRange, "any",
+            "以 100% 轴速、进出口压比为 1 时的修正流量来定标。调大后，在相同轴速和压比下能送更多空气。"]
     ];
     const groups = [
-        ["试验转速", true, [
-            ["rpm", "试验／参考转速 · RPM", 1000, 8500, 50],
-            ["capacityRpm", "高转标定 · RPM", 1500, 9000, 50]
-        ]],
         ["涡轮高级规格", false, [
-            ["freeFlow", "额定轴速零压升流量 · kg/s", ...benchTest.freeFlowRange, "any"],
             ["headRatio", "额定轴速零流量压比", 1.2, 6, 0.05],
-            ["rotorEnergy", "额定轴速转子储能 · J", ...benchTest.rotorEnergyRange, "any"],
             ["exhaustEnergy", "可用废气能量 · kJ/kg", 30, 280, 1],
             ["compressorEfficiency", "压气机效率", 0.35, 0.9, 0.01],
             ["bearingPower", "额定轴速轴承损耗 · W", 0, 60000, "any"]
@@ -75,18 +73,17 @@
     let needsDraw = true;
     const dyno = () => controls.bench.value === "dyno";
     const parameterInputs = new Map();
-    const tuningOverrides = {
-        spoolTime: { key: "rotorEnergy", fit: fitRise, fail: "当前工况和转子规格无法达到这个起压时间。" },
-        capacity: { key: "freeFlow", fit: fitCapacity, fail: "当前压比和流量范围无法达到这个高转压力。" }
-    };
+    const displayValue = (value, scale) => String(Number((value / scale).toPrecision(7)));
+    const replayKeys = new Set(tuningFields.map(([key]) => key));
 
     function addFields(body, fields) {
-        for (const [key, label, min, max, increment, description] of fields) {
+        for (const [key, label, min, max, increment, description, scale = 1] of fields) {
             const row = document.createElement("div");
             const fieldLabel = document.createElement("label");
             const input = document.createElement("input");
             row.className = "field";
-            Object.assign(input, { type: "number", min, max, step: increment, value: params[key] ?? "", id: `param-${key}` });
+            Object.assign(input, { type: "number", min: min / scale, max: max / scale,
+                step: increment, id: `param-${key}` });
             fieldLabel.htmlFor = input.id;
             fieldLabel.textContent = label;
             row.append(fieldLabel, input);
@@ -98,24 +95,15 @@
                 input.setAttribute("aria-describedby", help.id);
                 row.append(help);
             }
-            parameterInputs.set(key, input);
+            const display = value => { input.value = displayValue(value, scale); };
+            parameterInputs.set(key, display);
+            display(params[key]);
             input.addEventListener("change", () => {
                 if (!Number.isFinite(input.valueAsNumber)) {
-                    input.value = params[key] ?? input.defaultValue;
+                    display(params[key]);
                     return;
                 }
-                const value = Math.min(max, Math.max(min, input.valueAsNumber));
-                const override = tuningOverrides[key];
-                const parameter = override?.key ?? key;
-                const calibrated = override ? override.fit(params, value) : value;
-                if (calibrated === null) {
-                    input.value = input.defaultValue;
-                    controls["tuning-feedback"].textContent = override.fail;
-                    return;
-                }
-                applyParameter(parameter, calibrated);
-                if (override || key === "target") startReplay();
-                else needsDraw = true;
+                applyParameter(key, Math.min(max, Math.max(min, input.valueAsNumber * scale)));
             });
             body.append(row);
         }
@@ -123,28 +111,32 @@
 
     function applyParameter(key, value) {
         params[key] = value;
-        parameterInputs.get(key).value = value;
+        parameterInputs.get(key)(value);
         if (Object.hasOwn(presets.balanced, key)) controls["turbo-preset"].value = "custom";
         sim.configure(params);
-        updateTuning();
-    }
-
-    function updateTuning() {
-        const { boost, rise } = measureRise(params);
-        const values = { spoolTime: rise?.toFixed(3) ?? "", capacity: capacityPressure(params).toFixed(2) };
-        for (const [key, value] of Object.entries(values)) {
-            const field = parameterInputs.get(key);
-            field.defaultValue = value;
-            field.value = value;
-            field.placeholder = value === "" ? "未测得" : "";
-        }
-        controls["tuning-result"].textContent = rise === null ?
-            `${params.rpm} RPM 下未测得稳定正增压，高转标定 ${params.capacityRpm} RPM。` :
-            `${params.rpm} RPM 实测稳态 ${boost.toFixed(2)} bar，高转标定 ${params.capacityRpm} RPM。`;
-        controls["tuning-feedback"].textContent = "";
+        updateBench();
         controls["map-feedback"].textContent = "";
+        if (replayKeys.has(key)) startReplay();
+        else needsDraw = true;
     }
 
+    function updateBench() {
+        if (!controls.calibration.open) return;
+        const riseRPM = controls["spool-test-rpm"];
+        const flowRPM = controls["capacity-test-rpm"];
+        if (riseRPM.validity.valid) {
+            const { boost, rise } = measureRise(params, riseRPM.valueAsNumber);
+            controls["rise-result"].value = rise === null ? "当前配置未测得稳定正增压。" :
+                `当前 10%–90% 起压 ${rise.toFixed(3)} s，稳态歧管压力 ${boost.toFixed(2)} bar。`;
+        } else controls["rise-result"].value = "";
+        controls["capacity-result"].value = flowRPM.validity.valid ?
+            `涡轮在 100% 轴速时可支持 ${capacityPressure(params, flowRPM.valueAsNumber).toFixed(2)} bar 歧管压力。` : "";
+        controls["rise-feedback"].textContent = "";
+        controls["capacity-feedback"].textContent = "";
+    }
+
+    addFields(controls["engine-rpm-setting"], [["rpm", "发动机参考转速 · RPM", 1000, 8500, 50,
+        "定转速模式锁在这里。变速模式用它作为初始转速和负载曲线的参考。"]]);
     addFields(controls["tuning-settings"], tuningFields);
     for (const [title, open, fields] of groups) {
         const section = document.createElement("details");
@@ -267,6 +259,23 @@
     controls.lift.addEventListener("blur", endLift);
     window.addEventListener("blur", endLift);
     controls.replay.addEventListener("click", startReplay);
+    controls.calibration.addEventListener("toggle", updateBench);
+    const calibrations = [
+        ["rise-calibration", "spool-test-rpm", "spool-time-goal", "rise-feedback", "rotorEnergy", fitRise,
+            "当前工况和转子范围内未找到这个起压时间。", value => `已设转子储能 ${displayValue(value, JOULES_PER_KILOJOULE)} kJ。`],
+        ["flow-calibration", "capacity-test-rpm", "capacity-goal", "capacity-feedback", "freeFlow", fitCapacity,
+            "当前压比和流量范围无法达到这个高转压力。", value => `已设压气机流量能力 ${displayValue(value, 1)} kg/s。`]
+    ];
+    Object.assign(controls["spool-time-goal"], { min: DT, max: benchTest.duration });
+    for (const [formID, rpmID, goalID, feedbackID, key, fit, failure, success] of calibrations) {
+        controls[rpmID].addEventListener("change", updateBench);
+        controls[formID].addEventListener("submit", event => {
+            event.preventDefault();
+            const value = fit(params, controls[rpmID].valueAsNumber, controls[goalID].valueAsNumber);
+            if (value !== null) applyParameter(key, value);
+            controls[feedbackID].textContent = value === null ? failure : success(value);
+        });
+    }
     controls["compressor-point"].addEventListener("submit", event => {
         event.preventDefault();
         const flow = fitCompressorPoint(params, controls["map-ratio"].valueAsNumber, controls["map-flow"].valueAsNumber);
@@ -275,8 +284,7 @@
             return;
         }
         applyParameter("freeFlow", flow);
-        controls["map-feedback"].textContent = `已应用。高转供气能力 ${parameterInputs.get("capacity").value} bar。`;
-        startReplay();
+        controls["map-feedback"].textContent = `已设压气机流量能力 ${displayValue(flow, 1)} kg/s。`;
     });
     for (const button of document.querySelectorAll("[data-replay-duration]")) {
         button.addEventListener("click", () => {
@@ -290,10 +298,11 @@
         if (!preset) return;
         for (const [key, value] of Object.entries(preset)) {
             params[key] = value;
-            parameterInputs.get(key).value = value;
+            parameterInputs.get(key)(value);
         }
         sim.configure(params);
-        updateTuning();
+        updateBench();
+        controls["map-feedback"].textContent = "";
         startReplay();
     });
     controls.pause.addEventListener("click", () => changePaused(!paused));
@@ -465,7 +474,8 @@
         }
         controls["live-rpm"].textContent = `${Math.round(latest.physical.rpm)} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
-        controls["engine-unit"].textContent = channel.unit;
+        const rotorComparison = controls.channel.value === "rotor" && controls.compare.checked ? " · V2 100% = V2 参考轴速" : "";
+        controls["engine-unit"].textContent = channel.unit + rotorComparison;
         controls["pressure-cursor"].textContent = cursor ?
             `${cursor.time.toFixed(3)} s  ·  油门 ${(100 * cursor.pedal).toFixed(0)}%  ·  双容积 BOV ${(100 * cursor.physical.valve).toFixed(0)}%` :
             "阴影为部分油门或松油 · 移动指针读取历史时刻";
@@ -501,7 +511,7 @@
         requestAnimationFrame(frame);
     }
 
-    updateTuning();
+    updateBench();
     startReplay();
     requestAnimationFrame(frame);
 })();

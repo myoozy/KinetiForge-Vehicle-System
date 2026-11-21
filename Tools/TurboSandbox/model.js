@@ -38,7 +38,7 @@ const TurboSandbox = (() => {
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
-        valveTravel: 0.55, gateKp: 2, gateKi: 7, capacityRpm: 6500, ...presets.balanced
+        valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
     });
 
     // Current C++ V2 air path, shaft, charge pipe, BOV and calibration. ALS is off.
@@ -243,8 +243,8 @@ const TurboSandbox = (() => {
     }
 
     // Steady, wide-open throttle with the rotor held at its rated speed by the test bench.
-    function capacityFlow(p, c, manifold) {
-        const cylinder = c.cylinderFlowPerRpmPa * p.capacityRpm * manifold;
+    function capacityFlow(p, c, rpm, manifold) {
+        const cylinder = c.cylinderFlowPerRpmPa * rpm * manifold;
         const limit = c.ambient + c.ratedHead;
         const atThrottle = pipe => nozzle(pipe, manifold, c.openThrottleArea, p.temperature);
         if (atThrottle(limit) <= cylinder) return Infinity;
@@ -255,18 +255,18 @@ const TurboSandbox = (() => {
         return (cylinder + bypass) * Math.sqrt((p.headRatio - 1) * c.ambient / (limit - pipe)) / c.flowCorrection;
     }
 
-    function capacityPressure(p) {
+    function capacityPressure(p, rpm) {
         const c = calibratePhysical(p);
         const pressure = bisect(0, c.ambient + c.ratedHead,
-            manifold => capacityFlow(p, c, manifold) - p.freeFlow, benchTest.capacityTolerancePa);
+            manifold => capacityFlow(p, c, rpm, manifold) - p.freeFlow, benchTest.capacityTolerancePa);
         return (pressure - c.ambient) / PA_PER_BAR;
     }
 
-    function fitCapacity(p, boost) {
+    function fitCapacity(p, rpm, boost) {
         const c = calibratePhysical(p);
         const manifold = c.ambient + boost * PA_PER_BAR;
         if (manifold <= 0) return null;
-        return supportedFlow(capacityFlow(p, c, manifold));
+        return supportedFlow(capacityFlow(p, c, rpm, manifold));
     }
 
     function supportedFlow(flow) {
@@ -280,18 +280,18 @@ const TurboSandbox = (() => {
         return supportedFlow(correctedFlow / Math.sqrt(1 - fraction));
     }
 
-    function measureRise(p) {
+    function measureRise(p, rpm) {
         const c = calibratePhysical(p);
         const s = physicalState(p, c.ambient);
-        const firing = p.rpm < p.redline;
+        const firing = rpm < p.redline;
         const ticks = Math.round(benchTest.duration / DT);
         const manifold = new Float64Array(ticks);
         const settledFrom = ticks - Math.round(benchTest.steadyWindow / DT);
         let low = Infinity, high = -Infinity;
-        for (let i = 0; i < ticks; i++) advancePhysical(c, p, s, p.rpm, 0, false, DT);
+        for (let i = 0; i < ticks; i++) advancePhysical(c, p, s, rpm, 0, false, DT);
         const baseline = Math.max(0, (s.manifold - c.ambient) / PA_PER_BAR);
         for (let i = 0; i < ticks; i++) {
-            advancePhysical(c, p, s, p.rpm, 1, firing, DT);
+            advancePhysical(c, p, s, rpm, 1, firing, DT);
             const boost = (s.manifold - c.ambient) / PA_PER_BAR;
             manifold[i] = boost;
             if (i >= settledFrom) {
@@ -311,9 +311,9 @@ const TurboSandbox = (() => {
         return { boost, rise: crossing(0.9) - crossing(0.1) };
     }
 
-    function fitRise(p, seconds) {
+    function fitRise(p, rpm, seconds) {
         const [min, max] = benchTest.rotorEnergyRange;
-        const atEnergy = rotorEnergy => measureRise({ ...p, rotorEnergy }).rise;
+        const atEnergy = rotorEnergy => measureRise({ ...p, rotorEnergy }, rpm).rise;
         const current = atEnergy(p.rotorEnergy);
         if (current !== null && Math.abs(current - seconds) <= benchTest.riseTolerance) return p.rotorEnergy;
         const low = current !== null && current < seconds ? p.rotorEnergy : min;
