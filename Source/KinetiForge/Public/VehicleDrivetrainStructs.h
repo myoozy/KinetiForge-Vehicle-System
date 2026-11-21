@@ -108,7 +108,7 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	GENERATED_BODY()
 
 	/** Energy stored at maximum shaft speed. Increasing this slows both build-up and spin-down. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.001", DisplayName = "Rotor Energy at Max Speed (kJ)"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.001", DisplayName = "Rotor Energy at Max Speed (kJ)"))
 	float RatedRotorEnergyKJ = 2.6f;
 	/** Reference airflow at maximum shaft speed with equal inlet and outlet pressures. Raise this if boost falls at high RPM with the shaft at its limit. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Compressor Flow Capacity (kg/s)"))
@@ -139,7 +139,7 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
 	float ExhaustManifoldLitres = 2.f;
 	/** A smaller exhaust opening can build boost sooner and increases exhaust backpressure. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Turbine Flow Area (cm²)"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Turbine Flow Area (cm²)"))
 	float TurbineAreaCm2 = 5.f;
 	/** Effective bypass area in cm² with the wastegate fully open. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0"))
@@ -153,10 +153,11 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	float RatedBearingLossWatts = 12981.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
 	float BlowOffAreaCm2 = 3.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
+	/** Pressure difference across the throttle at which the blow-off valve starts venting. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0", DisplayName = "Blow-Off Opening Pressure Difference (bar)"))
 	float BlowOffCrackBar = 0.22f;
-	/** Extra differential pressure from first opening to full valve travel. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01"))
+	/** Kept for existing Blueprint data. The valve now regulates pressure up to its flow-area limit. */
+	UPROPERTY(BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (DeprecatedProperty, DeprecationMessage = "The blow-off valve now uses opening pressure and flow area."))
 	float BlowOffTravelBar = 0.55f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Wastegate", meta = (ClampMin = "0.0"))
 	float WastegateProportionalGain = 2.f;
@@ -179,7 +180,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	* Airflow and shaft power limit the boost the turbo can achieve.
 	* Zero disables the turbo.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", DisplayName = "Boost Target (bar)"))
 	float MaxBoostPressure = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (EditCondition = "TurboModel == EVehicleTurboModel::DualVolume", EditConditionHides))
@@ -192,7 +193,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	* Values closer to zero reduce vacuum and lower that threshold. At zero, throttle lift creates no pressure drop to trigger the valve.
 	* Legacy uses this as its low-throttle vacuum estimate.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
 	float StaticIntakeRestriction = -0.2f;
 
 	/**
@@ -378,7 +379,7 @@ struct FVehicleDualVolumeTurboState
 	float ManifoldPa = 0.f;
 	float RotorEnergy = 0.f;
 	float WastegateIntegral = 0.f;
-	float ValveOpening = 0.f;
+	bool bVenting = false;
 	float ChargeBoost = 0.f;
 	float ExhaustMassKg = 0.f;
 	float ExhaustEnergyJ = 0.f;

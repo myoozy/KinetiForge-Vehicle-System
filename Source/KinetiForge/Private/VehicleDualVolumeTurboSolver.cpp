@@ -13,7 +13,7 @@ namespace
 			C.AmbientPressureBar, C.AirTemperatureKelvin, C.CompressorShutoffRatio, C.CompressorEfficiency,
 			C.ExhaustManifoldLitres, C.TurbineAreaCm2, C.WastegateAreaCm2, C.TurbineEfficiency,
 			C.FiredExhaustTemperatureKelvin, C.RatedBearingLossWatts, C.BlowOffAreaCm2,
-			C.BlowOffCrackBar, C.BlowOffTravelBar, C.WastegateProportionalGain, C.WastegateIntegralGain);
+			C.BlowOffCrackBar, C.WastegateProportionalGain, C.WastegateIntegralGain);
 	}
 }
 
@@ -90,15 +90,36 @@ namespace
 		return Divisor > 0.f ? 2.f * Difference / Divisor : 0.f;
 	}
 
-	float ValveOpening(const FVehicleDualVolumeTurboCalibration& C, float PipePa, float ManifoldPa)
+	float BlowOffLimitPa(const FVehicleDualVolumeTurboCalibration& C, float ManifoldRatio)
 	{
-		return FMath::Clamp(((PipePa - ManifoldPa) / PascalsPerBar - C.Setup.BlowOffCrackBar) / C.Setup.BlowOffTravelBar, 0.f, 1.f);
+		if (ManifoldRatio >= 1.f) return TNumericLimits<float>::Max();
+		return FMath::Max(C.AmbientPa, C.Setup.BlowOffCrackBar * PascalsPerBar / (1.f - ManifoldRatio));
 	}
 
-	float ValveFlow(const FVehicleDualVolumeTurboCalibration& C, float PipePa, float Opening)
+	float MaxBlowOffFlow(const FVehicleDualVolumeTurboCalibration& C, float PipePa)
 	{
 		return FMath::Max(0.f, NozzleFlow(PipePa, C.AmbientPa,
-			Opening * C.Setup.BlowOffAreaCm2 * SquareMetresPerCm2, C.Setup.AirTemperatureKelvin));
+			C.Setup.BlowOffAreaCm2 * SquareMetresPerCm2, C.Setup.AirTemperatureKelvin));
+	}
+
+	float VentPipe(const FVehicleDualVolumeTurboCalibration& C, float PipePa, float LimitPa, float PipePaPerFlow)
+	{
+		if (PipePa <= LimitPa || C.Setup.BlowOffAreaCm2 <= 0.f) return PipePa;
+
+		// The ideal valve vents just enough to reach its opening pressure, up to the flow
+		// supported by its area at the pressure that remains in the pipe.
+		if (PipePa - LimitPa <= PipePaPerFlow * MaxBlowOffFlow(C, LimitPa)) return LimitPa;
+
+		float Low = LimitPa;
+		float High = PipePa;
+		while (High - Low > PressureSearchTolerancePa)
+		{
+			const float Middle = (Low + High) * 0.5f;
+			if (Middle == Low || Middle == High) break;
+			if (Middle + PipePaPerFlow * MaxBlowOffFlow(C, Middle) < PipePa) Low = Middle;
+			else High = Middle;
+		}
+		return (Low + High) * 0.5f;
 	}
 
 	float CompressorWorkPerKg(const FVehicleDualVolumeTurboCalibration& C, float PipePa)
@@ -165,24 +186,16 @@ namespace
 	}
 
 	void Step(const FVehicleDualVolumeTurboCalibration& C, FVehicleDualVolumeTurboState& S, float ManifoldRatio,
-		float CylinderFlowPerPipePa, float DriverThrottle, bool bCombustion, float Dt, bool& bValveEvent)
+		float CylinderFlowPerPipePa, float BlowOffLimit, float DriverThrottle, bool bCombustion, float Dt, bool& bValveEvent)
 	{
 		const auto& Setup = C.Setup;
-		const float Opening = ValveOpening(C, S.PipePa, S.ManifoldPa);
-		const float VentFlow = ValveFlow(C, S.PipePa, Opening);
-		const float VentingOpening = VentFlow > 0.f ? Opening : 0.f;
-		bValveEvent |= VentingOpening > 0.f && S.ValveOpening == 0.f;
-		S.ValveOpening = VentingOpening;
-
 		const float EnergyFraction = S.RotorEnergy / C.RatedRotorEnergy;
 		const float Head = C.RatedHeadPa * EnergyFraction;
 		const float PipePaPerFlow = Dt * C.PipePaPerKg;
-		// Solve pipe pressure and the compressor flow together. Cylinder outflow is proportional
-		// to the updated pipe pressure. The vent can only drain the air currently in the pipe.
-		const float PressureAfterVent = FMath::Max(0.f, S.PipePa - PipePaPerFlow * VentFlow);
+		// Solve compressor and cylinder flow together, then vent the excess pipe air.
 		const float OutflowFactor = 1.f + PipePaPerFlow * CylinderFlowPerPipePa;
 		const float PressurePerCompressorFlow = PipePaPerFlow / OutflowFactor;
-		const float UnfedPressure = PressureAfterVent / OutflowFactor;
+		const float UnfedPressure = S.PipePa / OutflowFactor;
 		const float CompressorFlow = PressureDrivenFlow(C.AmbientPa + Head - UnfedPressure,
 			C.CompressorResistance, PressurePerCompressorFlow);
 		const float ErrorBar = C.TargetBoost * DriverThrottle - (S.ManifoldPa - C.AmbientPa) / PascalsPerBar;
@@ -201,6 +214,13 @@ namespace
 		const float CompressorPower = FMath::Max(0.f, CompressorFlow) * CompressorWorkPerKg(C, S.PipePa);
 		S.RotorEnergy = FMath::Clamp(S.RotorEnergy + Dt * (S.TurbinePowerWatts - CompressorPower - Setup.RatedBearingLossWatts * EnergyFraction),
 			0.f, C.RatedRotorEnergy);
+
+		const float VentedPipePa = VentPipe(C, S.PipePa, BlowOffLimit, PipePaPerFlow);
+		const bool bVenting = VentedPipePa < S.PipePa;
+		bValveEvent |= bVenting && !S.bVenting;
+		S.bVenting = bVenting;
+		S.PipePa = VentedPipePa;
+		S.ManifoldPa = S.PipePa * ManifoldRatio;
 	}
 
 	struct FFullThrottleAirPath
@@ -215,7 +235,8 @@ namespace
 	{
 		const float PipePa = ManifoldPa / ManifoldRatio;
 		const float CylinderFlow = CylinderDemand * ManifoldPa;
-		return {PipePa, CylinderFlow, CylinderFlow + ValveFlow(C, PipePa, ValveOpening(C, PipePa, ManifoldPa))};
+		const float VentFlow = PipePa > BlowOffLimitPa(C, ManifoldRatio) ? MaxBlowOffFlow(C, PipePa) : 0.f;
+		return {PipePa, CylinderFlow, CylinderFlow + VentFlow};
 	}
 
 	float SteadyExhaustPressure(const FVehicleDualVolumeTurboCalibration& C, float Flow, float Area)
@@ -270,7 +291,7 @@ const FVehicleDualVolumeTurboCalibration& Calibrate(const FVehicleEngineTurboCon
 	const auto AllFinite = [](auto... Value) { return (FMath::IsFinite(Value) && ...); };
 	if (!std::apply(AllFinite, SettingsValues(S)) || !AllFinite(C.TargetBoost, C.IdleVacuum, IdleRPM)) return C;
 	if (!(S.VolumetricEfficiency > 0.f && S.DisplacementLitres > 0.f && S.ChargePipeLitres > 0.f
-		&& S.AmbientPressureBar > 0.f && S.AirTemperatureKelvin > 0.f && S.ThrottleAreaCm2 > 0.f && S.BlowOffTravelBar > 0.f
+		&& S.AmbientPressureBar > 0.f && S.AirTemperatureKelvin > 0.f && S.ThrottleAreaCm2 > 0.f
 		&& S.CompressorShutoffRatio > 1.f && S.CompressorEfficiency > 0.f && S.CompressorEfficiency <= 1.f
 		&& S.CompressorFlowKgPerSec > 0.f && S.RatedRotorEnergyKJ > 0.f
 		&& S.ExhaustManifoldLitres > 0.f && S.TurbineAreaCm2 > 0.f && S.WastegateAreaCm2 >= 0.f
@@ -303,7 +324,7 @@ const FVehicleDualVolumeTurboCalibration& Calibrate(const FVehicleEngineTurboCon
 	return C;
 }
 
-void Advance(FVehicleDualVolumeTurboState& S, float RPM, float PhysicalThrottle, float DriverThrottle,
+void Advance(FVehicleDualVolumeTurboState& S, float RPM, float DriverThrottle,
 	bool bCombustion, float DeltaTime, bool& bValveEvent)
 {
 	const auto& C = S.Calibration;
@@ -315,21 +336,23 @@ void Advance(FVehicleDualVolumeTurboState& S, float RPM, float PhysicalThrottle,
 		S.ExhaustMassKg = C.ExhaustVolume * S.ExhaustPa / (DryAirGasConstant * S.ExhaustKelvin);
 		S.ExhaustEnergyJ = S.ExhaustMassKg * AirCv * S.ExhaustKelvin;
 		S.TurbinePowerWatts = S.PumpingTorque = 0.f;
-		S.RotorEnergy = S.WastegateIntegral = S.ValveOpening = 0.f;
+		S.RotorEnergy = S.WastegateIntegral = 0.f;
+		S.bVenting = false;
 		S.bActive = true;
 	}
 	S.RotorEnergy = FMath::Min(S.RotorEnergy, C.RatedRotorEnergy);
 	const float CylinderDemand = C.CylinderFlowPerRpmPa * RPM;
-	const float Area = FMath::Lerp(C.IdleArea, C.ThrottleArea, PhysicalThrottle);
+	const float Area = FMath::Lerp(C.IdleArea, C.ThrottleArea, DriverThrottle);
 	const float ManifoldRatio = ManifoldPressureRatio(C, CylinderDemand, Area);
 	const float CylinderFlowPerPipePa = CylinderDemand * ManifoldRatio;
+	const float BlowOffLimit = BlowOffLimitPa(C, ManifoldRatio);
 	S.ManifoldPa = S.PipePa * ManifoldRatio;
 	const int32 Steps = FMath::Max(1, FMath::CeilToInt(DeltaTime / MaxSubstepSeconds));
 	const float Dt = DeltaTime / Steps;
 	float StepPumpingTorque = 0.f;
 	for (int32 Index = 0; Index < Steps && Dt > 0.f; ++Index)
 	{
-		Step(C, S, ManifoldRatio, CylinderFlowPerPipePa, DriverThrottle, bCombustion, Dt, bValveEvent);
+		Step(C, S, ManifoldRatio, CylinderFlowPerPipePa, BlowOffLimit, DriverThrottle, bCombustion, Dt, bValveEvent);
 		StepPumpingTorque += S.PumpingTorque;
 	}
 	if (Dt > 0.f) S.PumpingTorque = StepPumpingTorque / Steps;

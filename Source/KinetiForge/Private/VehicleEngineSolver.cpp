@@ -133,11 +133,11 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		if (TurboConfig.MaxBoostPressure > 0.f && FMath::IsFinite(TurboConfig.MaxBoostPressure)
 			&& VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Turbo.Calibration).bValid)
 		{
-			const float PhysicalThrottle = FMath::Clamp(VehicleDrivetrainMath::DivideOrDefault(State.RealThrottle - State.IdleThrottle,
-				1.f - State.IdleThrottle), 0.f, 1.f);
-			VehicleDualVolumeTurbo::Advance(Turbo, AbsolutRPM, PhysicalThrottle, State.RawThrottleInput, bCombustion, DeltaTime,
+			// The calibrated idle bypass supplies air with the main throttle shut. The idle
+			// controller's torque request can jump as RPM crosses idle and is not pedal travel.
+			VehicleDualVolumeTurbo::Advance(Turbo, AbsolutRPM, State.RawThrottleInput, bCombustion, DeltaTime,
 				bShouldTriggerTurboBlowOffCallback);
-			State.bIsTurboBlowingOff = Turbo.ValveOpening > 0.f;
+			State.bIsTurboBlowingOff = Turbo.bVenting;
 			State.TurboPressure = VehicleDualVolumeTurbo::ManifoldBoost(Turbo);
 			State.TurboSpool = VehicleDualVolumeTurbo::RatedSpeedFraction(Turbo);
 			const float Charge = VehicleDualVolumeTurbo::ChargeRatio(Turbo);

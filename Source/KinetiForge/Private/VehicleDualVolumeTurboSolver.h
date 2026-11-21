@@ -14,7 +14,7 @@ namespace VehicleDualVolumeTurbo
 
 	const FVehicleDualVolumeTurboCalibration& Calibrate(const FVehicleEngineTurboConfig& Config,
 		float IdleRPM, FVehicleDualVolumeTurboCalibration& Cached);
-	void Advance(FVehicleDualVolumeTurboState& State, float RPM, float PhysicalThrottle, float DriverThrottle,
+	void Advance(FVehicleDualVolumeTurboState& State, float RPM, float DriverThrottle,
 		bool bCombustion, float DeltaTime, bool& bValveEvent);
 	float ChargeRatio(const FVehicleDualVolumeTurboState& State);
 	FSteadyPoint SteadyOperatingPoint(const FVehicleDualVolumeTurboCalibration& Calibration, float RPM);

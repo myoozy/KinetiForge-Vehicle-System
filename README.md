@@ -34,7 +34,7 @@ Class or property names may change between releases. Before opening an upgraded 
 
 ### Tuning the TCR turbo
 
-The `BP_TCR` example uses **Dual Volume**. Start with **Max Boost Pressure** on `BP_TCREngine`, then check the actual boost on a full-throttle pull under load. If boost falls at high RPM and the shaft reaches 100%, increase **Compressor Flow Capacity**. If boost eventually reaches the target but takes too long, try less **Rotor Energy at Max Speed**. **Turbine Flow Area** affects how early it can build boost and how much exhaust backpressure it creates. See the [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) for the pressure and shaft-speed readouts.
+The `BP_TCR` example uses **Dual Volume**. Set **Boost Target (bar)** on `BP_TCREngine` and check the actual boost on a full-throttle pull under load. If boost falls near redline with the shaft at 100%, try increasing **Compressor Flow Capacity**. The [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) covers the readouts and the advanced settings for building boost sooner.
 
 ### Trying Turbo V2
 

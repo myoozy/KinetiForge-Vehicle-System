@@ -23,9 +23,9 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 	const auto& Calibration = VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, State.Calibration);
 	if (!TestTrue(TEXT("Default configuration calibrates"), Calibration.bValid)) return false;
 	bool bValveEvent = false;
-	VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, 0.f, false, 8.f, bValveEvent);
+	VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, false, 8.f, bValveEvent);
 	TestTrue(TEXT("Closed throttle produces vacuum downstream"), VehicleDualVolumeTurbo::ManifoldBoost(State) < 0.f);
-	VehicleDualVolumeTurbo::Advance(State, RPM, 1.f, 1.f, true, 8.f, bValveEvent);
+	VehicleDualVolumeTurbo::Advance(State, RPM, 1.f, true, 8.f, bValveEvent);
 	const float StabilizedBoost = VehicleDualVolumeTurbo::ManifoldBoost(State);
 	TestTrue(TEXT("Manifold tracks the requested full-throttle pressure"), FMath::IsNearlyEqual(StabilizedBoost, Config.MaxBoostPressure, 0.01f));
 	TestTrue(TEXT("Pressure across the throttle follows flow direction"), State.ChargeBoost > StabilizedBoost);
@@ -38,7 +38,7 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 		&& FMath::IsNearlyEqual(RatedPoint.PumpingTorque, State.PumpingTorque, 2.f));
 
 	const auto FullThrottle = State;
-	VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, 0.f, false, 0.f, bValveEvent);
+	VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, false, 0.f, bValveEvent);
 	TestTrue(TEXT("The manifold immediately follows a closed throttle while pipe air and shaft energy persist"),
 		VehicleDualVolumeTurbo::ManifoldBoost(State) < 0.f && State.ChargeBoost == FullThrottle.ChargeBoost
 		&& State.RotorEnergy == FullThrottle.RotorEnergy);
@@ -47,7 +47,7 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 	{
 		State = FullThrottle;
 		bValveEvent = false;
-		VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, 0.f, false, Duration, bValveEvent);
+		VehicleDualVolumeTurbo::Advance(State, RPM, 0.f, false, Duration, bValveEvent);
 		TestTrue(TEXT("BOV start event is preserved within the outer physics step"), bValveEvent);
 		TestTrue(TEXT("The lifted manifold enters vacuum before the charge pipe"),
 			VehicleDualVolumeTurbo::ManifoldBoost(State) < 0.f && State.ChargeBoost > 0.f);
@@ -55,7 +55,7 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 		int32 Milliseconds = 0;
 		while (Milliseconds < 2000 && VehicleDualVolumeTurbo::ManifoldBoost(State) < 0.9f * StabilizedBoost)
 		{
-			VehicleDualVolumeTurbo::Advance(State, RPM, 1.f, 1.f, true, StepSeconds, bValveEvent);
+			VehicleDualVolumeTurbo::Advance(State, RPM, 1.f, true, StepSeconds, bValveEvent);
 			++Milliseconds;
 		}
 		return Milliseconds;
@@ -71,8 +71,8 @@ bool FVehicleDualVolumeTurboBenchTest::RunTest(const FString& Parameters)
 	{
 		FVehicleDualVolumeTurboState Trial;
 		VehicleDualVolumeTurbo::Calibrate(Setup, IdleRPM, Trial.Calibration);
-		VehicleDualVolumeTurbo::Advance(Trial, TestRPM, 0.f, 0.f, false, 2.f, bValveEvent);
-		VehicleDualVolumeTurbo::Advance(Trial, TestRPM, 1.f, 1.f, true, FullThrottleSeconds, bValveEvent);
+		VehicleDualVolumeTurbo::Advance(Trial, TestRPM, 0.f, false, 2.f, bValveEvent);
+		VehicleDualVolumeTurbo::Advance(Trial, TestRPM, 1.f, true, FullThrottleSeconds, bValveEvent);
 		return Trial;
 	};
 	const auto LightRotor = FromIdle(Config, RPM, 0.3f);
@@ -143,6 +143,43 @@ bool FVehicleDualVolumeTurboSparkCutTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("With the throttle released, the free crank decelerates after touching the limiter"),
 		!Engine.bFuelInjection && Engine.EngineRPM < BeforeLiftRPM);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDualVolumeTurboIdleTest, "KinetiForge.Engine.DualVolume.IdleVacuum",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleDualVolumeTurboIdleTest::RunTest(const FString& Parameters)
+{
+	FVehicleEngineParameters EngineConfig;
+	FVehicleEngineTurboConfig TurboConfig;
+	TurboConfig.TurboModel = EVehicleTurboModel::DualVolume;
+	TurboConfig.MaxBoostPressure = 1.5f;
+	const FVehicleEngineExhaustConfig ExhaustConfig;
+	const FVehicleLUT<32> TorqueLUT(1.f);
+
+	for (bool bMechanicalIdle : {false, true})
+	{
+		EngineConfig.bUseMechanicalIdleThrottle = bMechanicalIdle;
+		FVehicleEngineSimState Engine;
+		Engine.OperationMode = EVehicleEngineOperationMode::On;
+		bool bBOV = false, bBackfire = false;
+		float MinBoost = 0.f, MaxBoost = -1.f;
+		for (int32 Step = 0; Step < 300; ++Step)
+		{
+			Engine.EngineRPM = EngineConfig.EngineIdleRPM + (Step % 2 == 0 ? -1.f : 1.f);
+			Engine.EngineAngularVelocity = Engine.EngineRPM * PI / 30.f;
+			FVehicleEngineSolver::UpdatePhysics(EngineConfig, TurboConfig, ExhaustConfig, TorqueLUT, Engine,
+				1.f / 60.f, 0.f, EngineConfig.MaxEngineTorque * 0.5f, false, bBOV, bBackfire);
+			MinBoost = FMath::Min(MinBoost, Engine.TurboPressure);
+			MaxBoost = FMath::Max(MaxBoost, Engine.TurboPressure);
+		}
+		AddInfo(FString::Printf(TEXT("Idle pressure across RPM threshold (mechanical idle %d): %.3f to %.3f bar"),
+			bMechanicalIdle, MinBoost, MaxBoost));
+		TestTrue(TEXT("Loaded idle retains the calibrated vacuum when idle torque assistance toggles"),
+			FMath::IsNearlyEqual(MinBoost, TurboConfig.StaticIntakeRestriction, 0.02f)
+			&& FMath::IsNearlyEqual(MaxBoost, TurboConfig.StaticIntakeRestriction, 0.02f));
+	}
 	return true;
 }
 

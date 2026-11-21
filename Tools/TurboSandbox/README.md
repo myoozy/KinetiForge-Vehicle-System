@@ -19,7 +19,7 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 
 ## Tuning the turbo in Unreal
 
-`BP_TCR` uses the **Dual Volume** option on the engine component in `BP_TCREngine`. Start with **Max Boost Pressure**, the requested pressure after the throttle at full pedal, then adjust the hardware based on what the car does under load.
+`BP_TCR` uses **Dual Volume** on the engine component in `BP_TCREngine`. Set **Boost Target (bar)** and try a full-throttle pull under load. **Compressor Flow Capacity** is the first adjustment when the car runs out of boost near redline. The other hardware settings below are under **Advanced**.
 
 | What you see | Setting to try |
 | --- | --- |
@@ -32,6 +32,8 @@ Read `GetIntakeManifoldPressure` for engine boost after the throttle, `GetTurboC
 The TCR example uses a compressor flow capacity of 0.55 kg/s and a zero-flow pressure ratio of 3.6 to support its 1.5 bar target at high RPM. These are example settings for the analytic compressor curve. The fixed-RPM solver bench reached the target at 4,000, 5,000, 6,000, 6,500, and 6,900 RPM with time to build boost at each point.
 
 In the C++ model, the intake pipe stores air. Manifold pressure follows the balance between throttle flow and cylinder airflow. Existing Blueprint data can still carry the old manifold volume field. It has no effect on pressure. The exhaust still stores gas and energy, so existing gas and airflow from the moving pistons can drive the turbine briefly during spark or fuel cut. Dual Volume runs without anti-lag. Use the browser sandbox to explore tuning trends. It uses an earlier intake and exhaust approximation, so its fitted settings can give different results in Unreal.
+
+At idle, the calibrated bypass supplies air with the pedal released. The manifold can show vacuum while the pipe stays near atmospheric pressure. During a lift, the blow-off valve vents toward its opening pressure difference, up to the flow its area can pass. Existing Blueprint data can still carry the old valve travel setting for compatibility.
 
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 
