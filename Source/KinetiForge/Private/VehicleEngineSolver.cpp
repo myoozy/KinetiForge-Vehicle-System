@@ -76,7 +76,7 @@ float FVehicleEngineSolver::CalculateDualVolumeMaxTorque(const FVehicleEnginePar
 	FVehicleDualVolumeTurboCalibration& TurboCalibration)
 {
 	const auto& Calibration = VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM,
-		Parameters.EngineMaxRPM, TurboCalibration);
+		TurboCalibration);
 	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
 	const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
 	const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
@@ -84,10 +84,11 @@ float FVehicleEngineSolver::CalculateDualVolumeMaxTorque(const FVehicleEnginePar
 	for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
 	{
 		const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
-		const float Charge = VehicleDualVolumeTurbo::SteadyChargeRatio(Calibration, RPM);
+		const auto Point = VehicleDualVolumeTurbo::SteadyOperatingPoint(Calibration, RPM);
+		const float Charge = Point.ChargeRatio;
 		const float Torque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
 		const float MechFriction = Parameters.StartFriction + Parameters.FrictionCoefficient * RPM;
-		const float Net = (Torque + MechFriction) * FMath::Min(Charge, 1.f) - MechFriction
+		const float Net = (Torque + MechFriction) * FMath::Min(Charge, 1.f) - MechFriction - Point.PumpingTorque
 			+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f);
 		Peak = FMath::Max(Peak, Net);
 	}
@@ -130,7 +131,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		State.bIsAntiLagTriggered = false;
 		auto& Turbo = State.DualVolumeTurbo;
 		if (TurboConfig.MaxBoostPressure > 0.f && FMath::IsFinite(TurboConfig.MaxBoostPressure)
-			&& VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Parameters.EngineMaxRPM, Turbo.Calibration).bValid)
+			&& VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Turbo.Calibration).bValid)
 		{
 			const float PhysicalThrottle = FMath::Clamp(VehicleDrivetrainMath::DivideOrDefault(State.RealThrottle - State.IdleThrottle,
 				1.f - State.IdleThrottle), 0.f, 1.f);
@@ -141,7 +142,8 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 			State.TurboSpool = VehicleDualVolumeTurbo::RatedSpeedFraction(Turbo);
 			const float Charge = VehicleDualVolumeTurbo::ChargeRatio(Turbo);
 			const float Torque = Parameters.MaxEngineTorque * TorqueLUT_Value;
-			IndicatedTorque = bCombustion ? (FrictionTorque + Torque) * FMath::Min(Charge, 1.f)
+			FrictionTorque = MechFriction + Turbo.PumpingTorque;
+			IndicatedTorque = bCombustion ? (MechFriction + Torque) * FMath::Min(Charge, 1.f)
 				+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f) : 0.f;
 		}
 		else

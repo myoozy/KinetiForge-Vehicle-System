@@ -107,23 +107,12 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 {
 	GENERATED_BODY()
 
-	/** Positive manifold boost rise time from 10% to 90% at SpoolTestRPM, in seconds. Zero uses ReferenceRotorEnergy. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Calibration", meta = (ClampMin = "0.0", Units = "s"))
-	float BoostRiseTime = 0.484f;
-	/** Full-throttle manifold gauge pressure at HighFlowTestRPM and rated turbo speed, in bar. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Calibration", meta = (ClampMin = "0.0", EditCondition = "bCalibrateCompressorFromHighFlowBoost"))
-	float HighFlowBoost = 0.9333f;
-	/** Disable to enter the corrected flow scale directly, for example from a compressor map fit. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Calibration")
-	bool bCalibrateCompressorFromHighFlowBoost = true;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Calibration", meta = (ClampMin = "1.0", Units = "RPM"))
-	float SpoolTestRPM = 4200.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Calibration", meta = (ClampMin = "1.0", Units = "RPM"))
-	float HighFlowTestRPM = 6500.f;
-	/** Shaft energy in joules at rated speed, used as the starting point for rise-time fitting. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Calibration", meta = (ClampMin = "1.0"))
-	float ReferenceRotorEnergy = 2600.f;
+	/** Energy stored by the rotor at the model's 100% shaft speed, in kJ. More energy slows spool-up and coast-down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.001"))
+	float RatedRotorEnergyKJ = 2.6f;
+	/** Corrected kg/s at the model's 100% shaft speed and unity pressure ratio. More flow supports more boost at high air demand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.01"))
+	float CompressorFlowKgPerSec = 0.32f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
 	float DisplacementLitres = 2.f;
@@ -143,14 +132,22 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	/** Rated-speed compressor pressure ratio at zero flow. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "1.01"))
 	float CompressorShutoffRatio = 3.f;
-	/** Corrected kg/s at rated speed and unity pressure ratio. Used if the high-flow point exceeds the available head. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01"))
-	float ReferenceCompressorFlow = 0.32f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01", ClampMax = "1.0"))
 	float CompressorEfficiency = 0.72f;
-	/** Turbine shaft work available per kg of exhaust when the wastegate is shut. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
-	float ExhaustEnergyKJPerKg = 190.f;
+	/** Gas volume between the exhaust valves and the turbine/wastegate in litres. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
+	float ExhaustManifoldLitres = 2.f;
+	/** Effective turbine inlet flow area in cm². A smaller area raises exhaust backpressure. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
+	float TurbineAreaCm2 = 5.f;
+	/** Effective bypass area in cm² with the wastegate fully open. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0"))
+	float WastegateAreaCm2 = 7.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TurbineEfficiency = 0.70f;
+	/** Approximate engine-out gas temperature in kelvin during combustion. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "1.0"))
+	float FiredExhaustTemperatureKelvin = 1100.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
 	float RatedBearingLossWatts = 12981.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
@@ -359,7 +356,6 @@ struct FVehicleDualVolumeTurboCalibration
 	float TargetBoost = 0.f;
 	float IdleRPM = 0.f;
 	float IdleVacuum = 0.f;
-	float RedlineRPM = 0.f;
 	bool bValid = false;
 	float AmbientPa = 0.f;
 	float CylinderFlowPerRpmPa = 0.f;
@@ -367,6 +363,9 @@ struct FVehicleDualVolumeTurboCalibration
 	float ThrottleArea = 0.f;
 	float PipePaPerKg = 0.f;
 	float ManifoldPaPerKg = 0.f;
+	float ExhaustVolume = 0.f;
+	float TurbineArea = 0.f;
+	float WastegateArea = 0.f;
 	float RatedHeadPa = 0.f;
 	float CompressorResistance = 0.f;
 	float RatedRotorEnergy = 0.f;
@@ -381,6 +380,12 @@ struct FVehicleDualVolumeTurboState
 	float WastegateIntegral = 0.f;
 	float ValveOpening = 0.f;
 	float ChargeBoost = 0.f;
+	float ExhaustMassKg = 0.f;
+	float ExhaustEnergyJ = 0.f;
+	float ExhaustPa = 0.f;
+	float ExhaustKelvin = 0.f;
+	float TurbinePowerWatts = 0.f;
+	float PumpingTorque = 0.f;
 	bool bActive = false;
 };
 
