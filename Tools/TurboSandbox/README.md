@@ -15,6 +15,12 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 - **高转供气能力** is the steady full-throttle manifold gauge pressure supported by the compressor at its rated shaft speed and the selected high engine RPM. Editing it calibrates the compressor's flow scale. The live engine also needs sufficient turbine power to sustain this point. Changing the flow scale or boost request can change the measured rise time.
 - **用实物压气机图上的一点标定** provides another way to set the same flow scale. Read corrected flow and pressure ratio from the map speed line chosen as the analytic curve's rated speed. The current zero-flow pressure ratio sets the rest of the curve. One working point anchors the curve locally.
 
+## Unreal vehicle setup
+
+`BP_TCR` uses Dual Volume through `BP_TCREngine`. In the engine component, set **Turbo Model** to **Dual Volume**, then set **Max Boost Pressure**, **Boost Rise Time**, and **High Flow Boost**. The last two are measured on the fixed-RPM calibration conditions specified in the setup. The vehicle supplies actual engine RPM, throttle and combustion state, including ignition cuts on shifts. The normal engine torque curve and boost efficiency still determine torque. `GetIntakeManifoldPressure` gives the pressure after the throttle and `GetTurboChargePressure` gives the pressure before it, in gauge bar.
+
+The advanced fields hold the gas path geometry, compressor assumptions, available exhaust work, rated bearing loss, and wastegate settings. With rise-time fitting enabled, the solver chooses the closest rise it measured in its energy search. Zero rise time uses the specified reference energy. The reference compressor flow can be selected explicitly for a map-based calibration and also covers an invalid high-flow reference point. Dual Volume runs without anti-lag.
+
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 
 ## Models

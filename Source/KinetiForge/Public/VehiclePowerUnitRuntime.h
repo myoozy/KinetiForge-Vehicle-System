@@ -32,7 +32,8 @@ struct KINETIFORGE_API FVehiclePowerUnitRuntime
 
 	/** Call after supplying configuration/LUT, before stepping a new runtime. */
 	bool Initialize();
-	void SetRatedTurboTorque(TOptional<float> InTorque, const FVehicleTurboV2Calibration& Calibration);
+	void SetRatedTurboTorque(TOptional<float> InTorque, const FVehicleTurboV2Calibration& Calibration,
+		const FVehicleDualVolumeTurboCalibration& DualVolumeCalibration);
 	bool ShiftToGear(int32 TargetGear, bool bImmediate = false);
 	/** Explicit standalone clock; legacy component timing has not moved here. */
 	bool AdvanceShift(float DeltaTime);

@@ -142,6 +142,11 @@ void UVehicleEngineComponent::SetTurboConfig(const FVehicleEngineTurboConfig& Ne
 {
 	TurboConfig = NewConfig;
 	RatedTurboTorque.Reset();
+	if (!bPowerUnitBridgeBound.Load() && TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
+	{
+		GetRatedTurboTorque();
+		State.DualVolumeTurbo.Calibration = RatedDualVolumeCalibration;
+	}
 	SubmitRuntimeSettings();
 }
 
@@ -153,7 +158,7 @@ void UVehicleEngineComponent::SetExhaustConfig(const FVehicleEngineExhaustConfig
 
 float UVehicleEngineComponent::GetMaxEngineTorque()
 {
-	if (TurboConfig.TurboModel != EVehicleTurboModel::V2)
+	if (TurboConfig.TurboModel == EVehicleTurboModel::Legacy)
 	{
 		return FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig), TurboConfig);
 	}
@@ -164,8 +169,10 @@ float UVehicleEngineComponent::GetRatedTurboTorque() const
 {
 	if (!RatedTurboTorque.IsSet())
 	{
-		RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig),
-			TurboConfig, CachedTorqueLUT, RatedTurboCalibration);
+		const auto Parameters = FVehicleEngineParameters::FromConfig(NAConfig);
+		RatedTurboTorque = TurboConfig.TurboModel == EVehicleTurboModel::DualVolume
+			? FVehicleEngineSolver::CalculateDualVolumeMaxTorque(Parameters, TurboConfig, CachedTorqueLUT, RatedDualVolumeCalibration)
+			: FVehicleEngineSolver::CalculateMaxTorque(Parameters, TurboConfig, CachedTorqueLUT, RatedTurboCalibration);
 	}
 	return RatedTurboTorque.GetValue();
 }
@@ -196,10 +203,11 @@ FVehicleEngineRuntimeSettings UVehicleEngineComponent::CaptureRuntimeSettings() 
 	Settings.TurboConfig = TurboConfig;
 	Settings.ExhaustConfig = ExhaustConfig;
 	Settings.TorqueLUT = CachedTorqueLUT;
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	if (TurboConfig.TurboModel != EVehicleTurboModel::Legacy)
 	{
 		Settings.RatedTurboTorque = GetRatedTurboTorque();
 		Settings.TurboCalibration = RatedTurboCalibration;
+		Settings.DualVolumeCalibration = RatedDualVolumeCalibration;
 	}
 	return Settings;
 }

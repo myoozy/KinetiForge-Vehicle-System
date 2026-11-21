@@ -37,6 +37,9 @@ public:
 	static float CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
 		const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
 		FVehicleTurboV2Calibration& TurboCalibration);
+	static float CalculateDualVolumeMaxTorque(const FVehicleEngineParameters& Parameters,
+		const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
+		FVehicleDualVolumeTurboCalibration& TurboCalibration);
 	static void EngineAcceleration(const FVehicleEngineParameters& Parameters,
 		const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
 		FVehicleEngineSimState& State, float DeltaTime, bool& bShouldTriggerTurboBlowOffCallback);

@@ -3,6 +3,7 @@
 #include "VehicleEngineSolver.h"
 #include "VehicleUtilities.h"
 #include "VehicleDrivetrainMath.h"
+#include "VehicleDualVolumeTurboSolver.h"
 #include "VehicleTurboV2Solver.h"
 
 FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNaturallyAspiratedEngineConfig& Config)
@@ -27,6 +28,11 @@ FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNatu
 float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
 	const FVehicleEngineTurboConfig& TurboConfig)
 {
+	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
+	{
+		FVehicleDualVolumeTurboCalibration Calibration;
+		return CalculateDualVolumeMaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f), Calibration);
+	}
 	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
 	{
 		FVehicleTurboV2Calibration Calibration;
@@ -40,6 +46,11 @@ float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& P
 	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
 	FVehicleTurboV2Calibration& TurboCalibration)
 {
+	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
+	{
+		FVehicleDualVolumeTurboCalibration Calibration;
+		return CalculateDualVolumeMaxTorque(Parameters, TurboConfig, TorqueLUT, Calibration);
+	}
 	if (TurboConfig.TurboModel != EVehicleTurboModel::V2) return CalculateMaxTorque(Parameters, TurboConfig);
 	const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, Parameters.EngineIdleRPM, TurboCalibration);
 	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
@@ -58,6 +69,29 @@ float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& P
 		Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
 	}
 	return FMath::Max(0.f, Peak);
+}
+
+float FVehicleEngineSolver::CalculateDualVolumeMaxTorque(const FVehicleEngineParameters& Parameters,
+	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
+	FVehicleDualVolumeTurboCalibration& TurboCalibration)
+{
+	const auto& Calibration = VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM,
+		Parameters.EngineMaxRPM, TurboCalibration);
+	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
+	const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
+	const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
+	float Peak = 0.f;
+	for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
+	{
+		const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
+		const float Charge = VehicleDualVolumeTurbo::SteadyChargeRatio(Calibration, RPM);
+		const float Torque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
+		const float MechFriction = Parameters.StartFriction + Parameters.FrictionCoefficient * RPM;
+		const float Net = (Torque + MechFriction) * FMath::Min(Charge, 1.f) - MechFriction
+			+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f);
+		Peak = FMath::Max(Peak, Net);
+	}
+	return Peak;
 }
 
 void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Parameters,
@@ -89,7 +123,35 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 
 	/********************* Turbo Charging Logic *********************/
 
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	if (TurboConfig.TurboModel != EVehicleTurboModel::DualVolume) State.DualVolumeTurbo.bActive = false;
+	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
+	{
+		State.TurboV2.bActive = false;
+		State.bIsAntiLagTriggered = false;
+		auto& Turbo = State.DualVolumeTurbo;
+		if (TurboConfig.MaxBoostPressure > 0.f && FMath::IsFinite(TurboConfig.MaxBoostPressure)
+			&& VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Parameters.EngineMaxRPM, Turbo.Calibration).bValid)
+		{
+			const float PhysicalThrottle = FMath::Clamp(VehicleDrivetrainMath::DivideOrDefault(State.RealThrottle - State.IdleThrottle,
+				1.f - State.IdleThrottle), 0.f, 1.f);
+			VehicleDualVolumeTurbo::Advance(Turbo, AbsolutRPM, PhysicalThrottle, State.RawThrottleInput, bCombustion, DeltaTime,
+				bShouldTriggerTurboBlowOffCallback);
+			State.bIsTurboBlowingOff = Turbo.ValveOpening > 0.f;
+			State.TurboPressure = VehicleDualVolumeTurbo::ManifoldBoost(Turbo);
+			State.TurboSpool = VehicleDualVolumeTurbo::RatedSpeedFraction(Turbo);
+			const float Charge = VehicleDualVolumeTurbo::ChargeRatio(Turbo);
+			const float Torque = Parameters.MaxEngineTorque * TorqueLUT_Value;
+			IndicatedTorque = bCombustion ? (FrictionTorque + Torque) * FMath::Min(Charge, 1.f)
+				+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f) : 0.f;
+		}
+		else
+		{
+			Turbo.bActive = false;
+			State.TurboPressure = State.TurboSpool = 0.f;
+			State.bIsTurboBlowingOff = false;
+		}
+	}
+	else if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
 	{
 		FVehicleTurboV2State& Turbo = State.TurboV2;
 		State.bIsAntiLagTriggered = false;

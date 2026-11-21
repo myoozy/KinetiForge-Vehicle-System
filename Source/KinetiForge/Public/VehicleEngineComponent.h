@@ -165,21 +165,22 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboSpool() { return State.TurboSpool; }
 
-	/** Compatibility getter. V2 returns intake manifold gauge pressure in bar. Legacy keeps its historical pressure signal. */
+	/** Compatibility getter. V2 and Dual Volume return manifold gauge pressure in bar. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboPressure() { return State.TurboPressure; }
 
-	/** Intake manifold gauge pressure in bar for V2. Legacy returns its historical combined pressure estimate. */
+	/** Intake manifold gauge pressure in bar. Legacy returns its historical combined pressure estimate. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetIntakeManifoldPressure()
 	{
-		return FMath::Max(-1.f, State.TurboPressure);
+		return State.DualVolumeTurbo.bActive ? State.TurboPressure : FMath::Max(-1.f, State.TurboPressure);
 	}
 
 	/** Gauge pressure in bar upstream of the throttle. Legacy approximates it with positive boost. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboChargePressure()
 	{
+		if (State.DualVolumeTurbo.bActive) return State.DualVolumeTurbo.ChargeBoost;
 		return State.TurboV2.bActive ? State.TurboV2.ChargeBoost : FMath::Max(0.f, State.TurboPressure);
 	}
 
@@ -213,6 +214,7 @@ private:
 	void SubmitRuntimeSettings();
 	float GetRatedTurboTorque() const;
 	mutable FVehicleTurboV2Calibration RatedTurboCalibration;
+	mutable FVehicleDualVolumeTurboCalibration RatedDualVolumeCalibration;
 	mutable TOptional<float> RatedTurboTorque;
 	float RequestedP1MotorTorque = 0.f; // Game-thread command value; a delayed result must not undo a setter.
 };

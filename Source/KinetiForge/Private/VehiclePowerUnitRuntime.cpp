@@ -10,10 +10,15 @@ bool FVehiclePowerUnitRuntime::Initialize()
 	return FVehicleGearboxSolver::CalculateGearRatios(GearboxConfig, ForwardGearRatios, ReverseGearRatios);
 }
 
-void FVehiclePowerUnitRuntime::SetRatedTurboTorque(TOptional<float> InTorque, const FVehicleTurboV2Calibration& Calibration)
+void FVehiclePowerUnitRuntime::SetRatedTurboTorque(TOptional<float> InTorque, const FVehicleTurboV2Calibration& Calibration,
+	const FVehicleDualVolumeTurboCalibration& DualVolumeCalibration)
 {
 	RatedTurboTorque = InTorque;
-	if (InTorque.IsSet()) EngineState.TurboV2.Calibration = Calibration;
+	if (InTorque.IsSet())
+	{
+		EngineState.TurboV2.Calibration = Calibration;
+		EngineState.DualVolumeTurbo.Calibration = DualVolumeCalibration;
+	}
 }
 
 bool FVehiclePowerUnitRuntime::ShiftToGear(int32 TargetGear, bool bImmediate)
@@ -64,12 +69,13 @@ void FVehiclePowerUnitRuntime::UpdateClutchFromOutputShaft(float DeltaTime, floa
 	Input.ReflectedDriveShaftStiffness = Reflection.ReflectedDriveShaftStiffness;
 	Input.EngineAngularVelocity = EngineState.EngineAngularVelocity;
 	Input.EngineInertia = EngineParameters.EngineInertia;
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
+	if (TurboConfig.TurboModel != EVehicleTurboModel::Legacy)
 	{
 		if (!RatedTurboTorque.IsSet())
 		{
-			RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig, TorqueLUT,
-				EngineState.TurboV2.Calibration);
+			RatedTurboTorque = TurboConfig.TurboModel == EVehicleTurboModel::DualVolume
+				? FVehicleEngineSolver::CalculateDualVolumeMaxTorque(EngineParameters, TurboConfig, TorqueLUT, EngineState.DualVolumeTurbo.Calibration)
+				: FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig, TorqueLUT, EngineState.TurboV2.Calibration);
 		}
 		Input.EngineMaxTorque = RatedTurboTorque.GetValue();
 	}

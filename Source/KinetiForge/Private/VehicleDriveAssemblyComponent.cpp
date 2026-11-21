@@ -1397,7 +1397,7 @@ bool UVehicleDriveAssemblyComponent::InitializePowerUnitBridge()
 	}
 	// Seed once. Subsequent settings must never overwrite integrating state with a displayed result.
 	Runtime.EngineState = EngineRaw->GetEngineState();
-	Runtime.SetRatedTurboTorque(EngineSettings.RatedTurboTorque, EngineSettings.TurboCalibration);
+	Runtime.SetRatedTurboTorque(EngineSettings.RatedTurboTorque, EngineSettings.TurboCalibration, EngineSettings.DualVolumeCalibration);
 	Runtime.ClutchState = ClutchRaw->GetClutchState();
 	FVehicleDriveInputRuntime DriveInput;
 	DriveInput.Settings = CaptureInputRuntimeSettings();

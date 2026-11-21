@@ -39,6 +39,7 @@ struct KINETIFORGE_API FVehicleEngineRuntimeSettings
 	FVehicleEngineExhaustConfig ExhaustConfig;
 	FVehicleLUT<32> TorqueLUT = FVehicleLUT<32>(1.f);
 	FVehicleTurboV2Calibration TurboCalibration;
+	FVehicleDualVolumeTurboCalibration DualVolumeCalibration;
 	TOptional<float> RatedTurboTorque;
 };
 
