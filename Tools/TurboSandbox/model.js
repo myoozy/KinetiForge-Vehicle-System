@@ -34,7 +34,8 @@ const TurboSandbox = (() => {
     // Illustrative setup. Geometry and calibration values are editable in the UI.
     const defaults = Object.freeze({
         rpm: 4200, idleRpm: 900, redline: 7000, naTorque: 250, crankInertia: 0.32,
-        load: 260, friction: 24, target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
+        load: 260, startFriction: 50, frictionPerRpm: 0.005, pumpingPerRpm: 0.005, revLimiterTime: 0.05,
+        target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
@@ -283,7 +284,7 @@ const TurboSandbox = (() => {
     function measureRise(p, rpm) {
         const c = calibratePhysical(p);
         const s = physicalState(p, c.ambient);
-        const firing = rpm < p.redline;
+        const firing = rpm <= p.redline;
         const ticks = Math.round(benchTest.duration / DT);
         const manifold = new Float64Array(ticks);
         const settledFrom = ticks - Math.round(benchTest.steadyWindow / DT);
@@ -338,17 +339,34 @@ const TurboSandbox = (() => {
             physicalConfig = calibratePhysical(p);
         }
 
-        function reset() {
+        function reset(initialRpm = p.rpm) {
             ticks = 0;
             v2 = v2State(p);
             physical = physicalState(p, physicalConfig.ambient);
+            for (const engine of [v2, physical]) {
+                engine.rpm = initialRpm;
+                engine.revLimiterTimer = p.revLimiterTime;
+                engine.sparkCut = false;
+                engine.loadTorque = 0;
+            }
         }
 
-        function step(pedal, dyno) {
-            const v2Rpm = dyno ? p.rpm : v2.rpm;
-            const physicalRpm = dyno ? p.rpm : physical.rpm;
-            const v2Firing = pedal > 0 && v2Rpm < p.redline;
-            const physicalFiring = pedal > 0 && physicalRpm < p.redline;
+        function step(pedal, mode) {
+            const fixedRpm = mode === "dyno";
+            const v2Rpm = fixedRpm ? p.rpm : v2.rpm;
+            const physicalRpm = fixedRpm ? p.rpm : physical.rpm;
+            const idleFriction = p.startFriction + p.frictionPerRpm * p.idleRpm;
+            const idleThrottle = idleFriction / (idleFriction + p.naTorque);
+            const realThrottle = idleThrottle + (1 - idleThrottle) * pedal;
+            const friction = rpm => p.startFriction + rpm * (p.frictionPerRpm + p.pumpingPerRpm * (1 - realThrottle));
+            for (const [engine, rpm] of [[v2, v2Rpm], [physical, physicalRpm]]) {
+                // The running C++ engine cuts spark above redline and holds it off after RPM falls back.
+                const overRedline = rpm > p.redline;
+                engine.revLimiterTimer = overRedline ? 0 : Math.min(p.revLimiterTime, engine.revLimiterTimer + DT);
+                engine.sparkCut = overRedline || engine.revLimiterTimer < p.revLimiterTime;
+            }
+            const v2Firing = pedal > 0 && !v2.sparkCut;
+            const physicalFiring = pedal > 0 && !physical.sparkCut;
             let gain = 0;
             if (p.target > 0) {
                 gain = advanceV2(v2Config, v2, v2Rpm, pedal, v2Firing, DT);
@@ -356,16 +374,18 @@ const TurboSandbox = (() => {
                 Object.assign(v2, { boost: 0, rotor: 0, manifold: 0, valve: false, previousPedal: pedal, beforeLift: pedal });
             }
             const cylinderCharge = advancePhysical(physicalConfig, p, physical, physicalRpm, pedal, physicalFiring, DT);
-            v2.torque = (v2Firing ? (p.naTorque + p.friction) * pedal + p.naTorque * p.efficiency * gain : 0) - p.friction;
-            const physicalGross = (p.naTorque + p.friction) * Math.min(cylinderCharge, 1) +
+            const v2Friction = friction(v2Rpm);
+            const physicalFriction = friction(physicalRpm);
+            v2.torque = (v2Firing ? (p.naTorque + v2Friction) * realThrottle + p.naTorque * p.efficiency * gain : 0) - v2Friction;
+            const physicalGross = (p.naTorque + physicalFriction) * Math.min(cylinderCharge, 1) +
                 p.naTorque * p.efficiency * Math.max(0, cylinderCharge - 1);
-            physical.torque = (physicalFiring ? physicalGross : 0) - p.friction;
+            physical.torque = (physicalFiring ? physicalGross : 0) - physicalFriction;
 
             for (const [engine, rpm] of [[v2, v2Rpm], [physical, physicalRpm]]) {
-                const loadTorque = p.load * square(rpm / p.rpm);
-                const rpmChange = (engine.torque - loadTorque) * DT / (p.crankInertia * RAD_PER_RPM);
+                engine.loadTorque = mode === "load" ? p.load * square(rpm / p.rpm) : 0;
+                const rpmChange = (engine.torque - engine.loadTorque) * DT / (p.crankInertia * RAD_PER_RPM);
                 // Idle speed floor is a bench simplification, shared by both engines.
-                engine.rpm = dyno ? p.rpm : Math.max(p.idleRpm, rpm + rpmChange);
+                engine.rpm = fixedRpm ? p.rpm : Math.max(p.idleRpm, rpm + rpmChange);
             }
             ticks++;
         }
@@ -375,8 +395,8 @@ const TurboSandbox = (() => {
                 physical: { ...physical, manifold: (physical.manifold - physicalConfig.ambient) / PA_PER_BAR } };
         }
 
-        function warmup(duration, pedal, dyno) {
-            for (let i = 0; i < Math.round(duration / DT); i++) step(pedal, dyno);
+        function warmup(duration, pedal, mode) {
+            for (let i = 0; i < Math.round(duration / DT); i++) step(pedal, mode);
             ticks = 0;
         }
 

@@ -25,6 +25,7 @@
                         <button id="replay" class="primary" type="button">重放松油再踩</button>
                         <button type="button" data-replay-duration="0.15">短松 0.15 s</button>
                         <button type="button" data-replay-duration="0.60">长松 0.60 s</button>
+                        <button id="rev-run" type="button">空挡拉到红线</button>
                         <button id="pause" type="button">暂停</button>
                         <button id="step" type="button" disabled>单步 1 ms</button>
                         <button id="reset" type="button">冷态重置</button>
@@ -65,9 +66,10 @@
             <aside class="panel setup" aria-labelledby="setup-heading">
                 <h2 id="setup-heading">试验设置</h2>
                 <label class="bench-mode" for="bench">发动机模式
-                    <select id="bench"><option value="load">按扭矩和负载变速</option><option value="dyno">定转速试验台</option></select>
+                    <select id="bench"><option value="load">有负载 · 转速随扭矩变化</option><option value="free">空挡 · 无外部负载</option><option value="dyno">定转速试验台</option></select>
                 </label>
                 <div id="engine-rpm-setting" class="fields"></div>
+                <p id="engine-load-status" class="field-help"></p>
                 <label class="bench-mode" for="turbo-preset">双容积涡轮预设
                     <select id="turbo-preset">
                         <option value="quick">小涡轮 · 低转响应</option>

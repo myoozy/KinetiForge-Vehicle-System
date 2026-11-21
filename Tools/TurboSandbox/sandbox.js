@@ -34,9 +34,13 @@
             ["bearingPower", "额定轴速轴承损耗 · W", 0, 60000, "any"]
         ]],
         ["发动机", false, [
-            ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5], ["load", "参考转速负载 · Nm", 0, 800, 5],
-            ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "断油转速 · RPM", 2500, 9000, 50],
-            ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01], ["friction", "摩擦扭矩 · Nm", 0, 150, 1],
+            ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5],
+            ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "红线切火转速 · RPM", 2500, 9000, 50],
+            ["revLimiterTime", "回到红线下的切火延迟 · s", 0, 1, 0.01],
+            ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01],
+            ["startFriction", "基础摩擦扭矩 · Nm", 0, 150, 1],
+            ["frictionPerRpm", "机械摩擦系数 · Nm/RPM", 0, 0.05, 0.001],
+            ["pumpingPerRpm", "关节气门泵气系数 · Nm/RPM", 0, 0.05, 0.001],
             ["vacuum", "怠速真空 · bar", -0.75, -0.01, 0.01], ["efficiency", "增压扭矩系数", 0, 1, 0.05]
         ]],
         ["双容积气路与控制", false, [
@@ -71,7 +75,7 @@
     let timeDebt = 0;
     let sampleTicks = 0;
     let needsDraw = true;
-    const dyno = () => controls.bench.value === "dyno";
+    const benchMode = () => controls.bench.value;
     const parameterInputs = new Map();
     const displayValue = (value, scale) => String(Number((value / scale).toPrecision(7)));
     const replayKeys = new Set(tuningFields.map(([key]) => key));
@@ -135,8 +139,10 @@
         controls["capacity-feedback"].textContent = "";
     }
 
-    addFields(controls["engine-rpm-setting"], [["rpm", "发动机参考转速 · RPM", 1000, 8500, 50,
-        "定转速模式锁在这里。变速模式用它作为初始转速和负载曲线的参考。"]]);
+    addFields(controls["engine-rpm-setting"], [
+        ["rpm", "发动机参考转速 · RPM", 1000, 8500, 50, "定转速模式锁在这里。有负载模式用它作为起始转速和负载曲线的参考。"],
+        ["load", "参考转速外部负载 · Nm", 0, 800, 5, "只在有负载模式生效。转速翻倍时，外部负载变成四倍。"]
+    ]);
     addFields(controls["tuning-settings"], tuningFields);
     for (const [title, open, fields] of groups) {
         const section = document.createElement("details");
@@ -197,7 +203,7 @@
         controls.lift.classList.remove("held");
         setPedal(1);
         sim.reset();
-        sim.warmup(8, 1, dyno());
+        sim.warmup(8, 1, benchMode());
         replay = { start: Math.round(1 / DT), end: Math.round((1 + boundedInput(controls["lift-duration"], 0.45)) / DT),
             pedal: boundedInput(controls["lift-pedal"], 0) / 100, phase: "hold" };
         resetHistory();
@@ -214,7 +220,7 @@
             setPedal(1);
             endReplay();
         }
-        sim.step(pedal, dyno());
+        sim.step(pedal, benchMode());
         latest = sim.sample(pedal);
         if (++sampleTicks === SAMPLE_TICKS) {
             sampleTicks = 0;
@@ -259,6 +265,16 @@
     controls.lift.addEventListener("blur", endLift);
     window.addEventListener("blur", endLift);
     controls.replay.addEventListener("click", startReplay);
+    controls["rev-run"].addEventListener("click", () => {
+        endReplay();
+        endLift();
+        controls.bench.value = "free";
+        controls.channel.value = "rpm";
+        sim.reset(params.idleRpm);
+        setPedal(1);
+        resetHistory();
+        changePaused(false);
+    });
     controls.calibration.addEventListener("toggle", updateBench);
     const calibrations = [
         ["rise-calibration", "spool-test-rpm", "spool-time-goal", "rise-feedback", "rotorEnergy", fitRise,
@@ -316,7 +332,7 @@
     });
     controls.bench.addEventListener("change", () => {
         endReplay();
-        sim.reset();
+        sim.reset(benchMode() === "free" ? params.idleRpm : params.rpm);
         resetHistory();
     });
     for (const id of ["compare", "window", "channel"]) {
@@ -460,6 +476,9 @@
                 series("V2 歧管", colors.v2Manifold, point => point.v2.manifold, true));
             engineTraces.push(series("V2 对照", colors.v2Pipe, point => channel.read(point.v2), true));
         }
+        if (controls.channel.value === "rpm") {
+            engineTraces.push(series("红线", "#ff8e7e", () => params.redline, true));
+        }
 
         let pressureHigh = Math.max(0.5, params.target);
         let engineHigh = channel.max;
@@ -475,7 +494,11 @@
         controls["live-rpm"].textContent = `${Math.round(latest.physical.rpm)} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
         const rotorComparison = controls.channel.value === "rotor" && controls.compare.checked ? " · V2 100% = V2 参考轴速" : "";
-        controls["engine-unit"].textContent = channel.unit + rotorComparison;
+        const sparkCut = latest.physical.sparkCut && pedal > 0 ? " · 双容积切火中" : "";
+        controls["engine-unit"].textContent = channel.unit + rotorComparison + sparkCut;
+        controls["engine-load-status"].textContent = benchMode() === "load" ?
+            `双容积当前外部负载 ${Math.round(latest.physical.loadTorque)} Nm。` :
+            benchMode() === "free" ? "空挡只模拟发动机自身阻力。" : "试验台保持发动机转速固定。";
         controls["pressure-cursor"].textContent = cursor ?
             `${cursor.time.toFixed(3)} s  ·  油门 ${(100 * cursor.pedal).toFixed(0)}%  ·  双容积 BOV ${(100 * cursor.physical.valve).toFixed(0)}%` :
             "阴影为部分油门或松油 · 移动指针读取历史时刻";
