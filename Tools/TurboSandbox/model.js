@@ -13,17 +13,22 @@ const TurboSandbox = (() => {
     const RAD_PER_RPM = 2 * Math.PI / 60;
     const T95 = -Math.log(0.05);
     const DT = 0.001;
+    const benchTest = Object.freeze({
+        duration: 8, steadyWindow: 1, pressureTolerance: 0.01,
+        riseTolerance: 2 * DT, capacityTolerancePa: 1,
+        rotorEnergyRange: [250, 10000], freeFlowRange: [0.05, 1.2]
+    });
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const square = value => value * value;
 
     // Generic components for the bench. These values do not describe specific commercial turbos.
     const presets = Object.freeze({
         quick: Object.freeze({ freeFlow: 0.23, headRatio: 2.65, rotorEnergy: 650, exhaustEnergy: 165,
-            compressorEfficiency: 0.69, rotorCoast: 0.85 }),
+            compressorEfficiency: 0.69, bearingPower: 2 * T95 * 650 / 0.85 }),
         balanced: Object.freeze({ freeFlow: 0.32, headRatio: 3, rotorEnergy: 2600, exhaustEnergy: 190,
-            compressorEfficiency: 0.72, rotorCoast: 1.2 }),
+            compressorEfficiency: 0.72, bearingPower: 2 * T95 * 2600 / 1.2 }),
         highFlow: Object.freeze({ freeFlow: 0.46, headRatio: 3.2, rotorEnergy: 8500, exhaustEnergy: 230,
-            compressorEfficiency: 0.74, rotorCoast: 1.6 })
+            compressorEfficiency: 0.74, bearingPower: 2 * T95 * 8500 / 1.6 })
     });
 
     // Illustrative setup. Geometry and calibration values are editable in the UI.
@@ -33,7 +38,7 @@ const TurboSandbox = (() => {
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
-        valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
+        valveTravel: 0.55, gateKp: 2, gateKi: 7, capacityRpm: 6500, ...presets.balanced
     });
 
     // Current C++ V2 air path, shaft, charge pipe, BOV and calibration. ALS is off.
@@ -158,13 +163,15 @@ const TurboSandbox = (() => {
         // At rated corrected speed, the parabola runs from shutoff head to unity pressure ratio.
         // Correct the zero-head flow and shaft speed for actual inlet conditions.
         const temperatureRatio = REFERENCE_INLET_TEMPERATURE / p.temperature;
-        const freeFlow = p.freeFlow * (ambient / REFERENCE_INLET_PRESSURE) * Math.sqrt(temperatureRatio);
+        const flowCorrection = (ambient / REFERENCE_INLET_PRESSURE) * Math.sqrt(temperatureRatio);
+        const freeFlow = p.freeFlow * flowCorrection;
         const shutoffHead = ambient * (p.headRatio - 1);
-        return { ambient, gas, cylinderFlowPerRpmPa, idleArea, openThrottleArea,
+        return { ambient, cylinderFlowPerRpmPa, idleArea, openThrottleArea, flowCorrection,
+            ratedHead: shutoffHead * temperatureRatio,
             pipePaPerKg: gas / (p.pipeVolume * LITRES_TO_M3),
             manifoldPaPerKg: gas / (p.manifoldVolume * LITRES_TO_M3),
             headPerJoule: shutoffHead * temperatureRatio / p.rotorEnergy,
-            compressorResistance: shutoffHead / square(freeFlow), rotorLoss: 2 * T95 / p.rotorCoast };
+            compressorResistance: shutoffHead / square(freeFlow), rotorLoss: p.bearingPower / p.rotorEnergy };
     }
 
     function physicalState(p, ambient) {
@@ -178,12 +185,16 @@ const TurboSandbox = (() => {
         return divisor > 0 ? 2 * difference / divisor : 0;
     }
 
+    function bypassOpening(p, pipe, manifold) {
+        return clamp(((pipe - manifold) / PA_PER_BAR - p.valveCrack) / p.valveTravel, 0, 1);
+    }
+
     function advancePhysical(c, p, s, rpm, pedal, combustion, dt) {
         if (pedal === 0 || p.target === 0) s.gateIntegral = 0;
         const cylinderFlow = c.cylinderFlowPerRpmPa * rpm * s.manifold;
         // Effective pressure across a spring-actuated valve, using the manifold reference port.
         const valve = p.target > 0 && p.valveArea > 0 ?
-            clamp(((s.pipe - s.manifold) / PA_PER_BAR - p.valveCrack) / p.valveTravel, 0, 1) : 0;
+            bypassOpening(p, s.pipe, s.manifold) : 0;
         const valveFlow = Math.max(0, nozzle(s.pipe, c.ambient, valve * p.valveArea * CM2_TO_M2, p.temperature));
         const head = c.headPerJoule * s.energy;
         const compressorDifference = c.ambient + head - s.pipe;
@@ -193,7 +204,7 @@ const TurboSandbox = (() => {
         const workPerKg = AIR_CP * p.temperature * (pressureRatio ** ((AIR_GAMMA - 1) / AIR_GAMMA) - 1) /
             p.compressorEfficiency;
         const compressorPower = Math.max(0, compressorFlow) * workPerKg;
-        const error = p.target * pedal - (s.pipe - c.ambient) / PA_PER_BAR;
+        const error = p.target * pedal - (s.manifold - c.ambient) / PA_PER_BAR;
         const command = s.gateIntegral + p.gateKp * error;
         const gateClosed = pedal > 0 && p.target > 0 ? clamp(command, 0, 1) : 0;
         const atRatedSpeed = s.energy >= p.rotorEnergy;
@@ -220,6 +231,98 @@ const TurboSandbox = (() => {
         s.boost = (s.pipe - c.ambient) / PA_PER_BAR;
         s.rotor = Math.sqrt(s.energy / p.rotorEnergy);
         return s.manifold / c.ambient;
+    }
+
+    function bisect(low, high, increasingError, tolerance) {
+        while (high - low > tolerance) {
+            const middle = (low + high) / 2;
+            if (increasingError(middle) < 0) low = middle;
+            else high = middle;
+        }
+        return (low + high) / 2;
+    }
+
+    // Steady, wide-open throttle with the rotor held at its rated speed by the test bench.
+    function capacityFlow(p, c, manifold) {
+        const cylinder = c.cylinderFlowPerRpmPa * p.capacityRpm * manifold;
+        const limit = c.ambient + c.ratedHead;
+        const atThrottle = pipe => nozzle(pipe, manifold, c.openThrottleArea, p.temperature);
+        if (atThrottle(limit) <= cylinder) return Infinity;
+        const pipe = bisect(manifold, limit, pressure => atThrottle(pressure) - cylinder,
+            benchTest.capacityTolerancePa);
+        const area = bypassOpening(p, pipe, manifold) * p.valveArea * CM2_TO_M2;
+        const bypass = Math.max(0, nozzle(pipe, c.ambient, area, p.temperature));
+        return (cylinder + bypass) * Math.sqrt((p.headRatio - 1) * c.ambient / (limit - pipe)) / c.flowCorrection;
+    }
+
+    function capacityPressure(p) {
+        const c = calibratePhysical(p);
+        const pressure = bisect(0, c.ambient + c.ratedHead,
+            manifold => capacityFlow(p, c, manifold) - p.freeFlow, benchTest.capacityTolerancePa);
+        return (pressure - c.ambient) / PA_PER_BAR;
+    }
+
+    function fitCapacity(p, boost) {
+        const c = calibratePhysical(p);
+        const manifold = c.ambient + boost * PA_PER_BAR;
+        if (manifold <= 0) return null;
+        return supportedFlow(capacityFlow(p, c, manifold));
+    }
+
+    function supportedFlow(flow) {
+        const [min, max] = benchTest.freeFlowRange;
+        return flow >= min && flow <= max ? flow : null;
+    }
+
+    function fitCompressorPoint(p, pressureRatio, correctedFlow) {
+        if (pressureRatio < 1 || pressureRatio >= p.headRatio) return null;
+        const fraction = (pressureRatio - 1) / (p.headRatio - 1);
+        return supportedFlow(correctedFlow / Math.sqrt(1 - fraction));
+    }
+
+    function measureRise(p) {
+        const c = calibratePhysical(p);
+        const s = physicalState(p, c.ambient);
+        const firing = p.rpm < p.redline;
+        const ticks = Math.round(benchTest.duration / DT);
+        const manifold = new Float64Array(ticks);
+        const settledFrom = ticks - Math.round(benchTest.steadyWindow / DT);
+        let low = Infinity, high = -Infinity;
+        for (let i = 0; i < ticks; i++) advancePhysical(c, p, s, p.rpm, 0, false, DT);
+        const baseline = Math.max(0, (s.manifold - c.ambient) / PA_PER_BAR);
+        for (let i = 0; i < ticks; i++) {
+            advancePhysical(c, p, s, p.rpm, 1, firing, DT);
+            const boost = (s.manifold - c.ambient) / PA_PER_BAR;
+            manifold[i] = boost;
+            if (i >= settledFrom) {
+                low = Math.min(low, boost);
+                high = Math.max(high, boost);
+            }
+        }
+        const boost = manifold[ticks - 1];
+        const span = boost - baseline;
+        if (span <= benchTest.pressureTolerance || high - low > benchTest.pressureTolerance) return { boost, rise: null };
+        const crossing = fraction => {
+            const level = baseline + fraction * span;
+            const index = manifold.findIndex(value => value >= level);
+            if (index <= 0) return DT;
+            return (index + (level - manifold[index - 1]) / (manifold[index] - manifold[index - 1])) * DT;
+        };
+        return { boost, rise: crossing(0.9) - crossing(0.1) };
+    }
+
+    function fitRise(p, seconds) {
+        const [min, max] = benchTest.rotorEnergyRange;
+        const atEnergy = rotorEnergy => measureRise({ ...p, rotorEnergy }).rise;
+        const current = atEnergy(p.rotorEnergy);
+        if (current !== null && Math.abs(current - seconds) <= benchTest.riseTolerance) return p.rotorEnergy;
+        const low = current !== null && current < seconds ? p.rotorEnergy : min;
+        const high = current !== null && current > seconds ? p.rotorEnergy : max;
+        if ((atEnergy(low) ?? Infinity) > seconds || (atEnergy(high) ?? Infinity) < seconds) return null;
+        // One joule bounds calibration work and is finer than the hardware input resolution.
+        const energy = bisect(low, high, candidate => (atEnergy(candidate) ?? Infinity) - seconds, 1);
+        const measured = atEnergy(energy);
+        return measured !== null && Math.abs(measured - seconds) <= benchTest.riseTolerance ? energy : null;
     }
 
     function create(params = defaults) {
@@ -282,7 +385,7 @@ const TurboSandbox = (() => {
         return { configure, reset, step, sample, warmup };
     }
 
-    return { defaults, presets, DT, create };
+    return { defaults, presets, DT, benchTest, create, capacityPressure, fitCapacity, fitCompressorPoint, measureRise, fitRise };
 })();
 
 if (typeof module !== "undefined") module.exports = TurboSandbox;

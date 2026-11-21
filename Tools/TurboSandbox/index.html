@@ -23,6 +23,8 @@
                 <section class="panel controls" aria-label="仿真控制">
                     <div class="transport">
                         <button id="replay" class="primary" type="button">重放松油再踩</button>
+                        <button type="button" data-replay-duration="0.15">短松 0.15 s</button>
+                        <button type="button" data-replay-duration="0.60">长松 0.60 s</button>
                         <button id="pause" type="button">暂停</button>
                         <button id="step" type="button" disabled>单步 1 ms</button>
                         <button id="reset" type="button">冷态重置</button>
@@ -72,9 +74,24 @@
                         <option value="highFlow">大涡轮 · 高转流量</option>
                         <option value="custom" disabled>自定义</option>
                     </select>
-                    <span class="preset-note">先选预设，再设目标增压。切换预设会重放当前松油工况。</span>
                 </label>
+                <section class="tuning" aria-labelledby="tuning-heading">
+                    <h2 id="tuning-heading">常用调教</h2>
+                    <div id="tuning-settings" class="fields"></div>
+                    <p id="tuning-result" class="field-help" role="status"></p>
+                    <p id="tuning-feedback" class="field-help" role="status"></p>
+                </section>
                 <div id="settings"></div>
+                <details>
+                    <summary>用实物压气机图上的一点标定</summary>
+                    <form id="compressor-point" class="fields">
+                        <p class="field-help">在用作额定轴速的修正转速线上取一点。当前零流量压比设在涡轮高级规格里。</p>
+                        <label class="field">压比 <input id="map-ratio" type="number" min="1" step="any" required></label>
+                        <label class="field">修正质量流量 · kg/s <input id="map-flow" type="number" min="0.001" step="any" required></label>
+                        <button type="submit">按该点设定供气能力</button>
+                        <p id="map-feedback" class="field-help" role="status"></p>
+                    </form>
+                </details>
                 <p class="scope-note">对照移植了现版 V2 的气路和转子计算。两边共用简化发动机，ALS 关闭。</p>
             </aside>
         </div>
