@@ -77,6 +77,12 @@
                 <p id="engine-load-status" class="field-help"></p>
                 <details open>
                     <summary>V1.5 涡轮</summary>
+                    <label class="bench-mode" for="drive-demand">转子驱动上限
+                        <select id="drive-demand">
+                            <option value="torque" selected>增压前燃烧扭矩比例</option>
+                            <option value="pedal">踏板比例</option>
+                        </select>
+                    </label>
                     <div id="prototype-settings" class="fields"></div>
                     <form id="boost-curve-form" class="fields">
                         <label for="boost-curve">增压能力曲线 · 相对轴速, 最大增压比例</label>
