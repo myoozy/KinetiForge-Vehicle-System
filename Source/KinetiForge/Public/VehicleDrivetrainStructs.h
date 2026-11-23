@@ -116,7 +116,7 @@ struct KINETIFORGE_API FVehicleTurboV15Config
 
 	/** Prepare authored curves on the game thread before passing settings to the solver. */
 	void BakePressureCurve();
-	TOptional<FVehicleLUT<64>> BakedPressureCurve;
+	TOptional<FVehicleLUT<32>> BakedPressureCurve;
 };
 
 USTRUCT(BlueprintType)

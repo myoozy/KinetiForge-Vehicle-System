@@ -244,11 +244,11 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	Turbo.V15.PressureCurve.ExternalCurve = AssetCurve.Get();
 	Engine->SetTurboConfig(Turbo);
 	const auto Settings = FVehicleEngineLegacyProbe::CaptureSettings(*Engine);
-	TestTrue(TEXT("Runtime settings carry only the baked 64-sample curve"),
+	TestTrue(TEXT("Runtime settings carry only the baked 32-sample curve"),
 		!Settings.TurboConfig.V15.PressureCurve.ExternalCurve
 		&& Settings.TurboConfig.V15.PressureCurve.EditorCurveData.GetNumKeys() == 0
 		&& Settings.TurboConfig.V15.BakedPressureCurve.IsSet()
-		&& Settings.TurboConfig.V15.BakedPressureCurve->Num() == 64);
+		&& Settings.TurboConfig.V15.BakedPressureCurve->Num() == 32);
 	Hold(5.f, 0.5f);
 	const float Fraction = FMath::Lerp(0.25f, 0.5f, (FMath::Sqrt(0.5f) - 0.6f) / 0.2f);
 	TestTrue(TEXT("Baked asset curve interpolates normalized pressure"),
@@ -288,6 +288,22 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	Hold(0.15f, 1.f, true);
 	TestTrue(TEXT("Spark cut drops shaft drive with the throttle still open"), Engine->GetTurboSpool() < 0.75f
 		&& Engine->GetEngineState().EffectiveTorque < 0.f && !Engine->GetEngineState().bIsTurboBlowingOff);
+
+	WarmBoost(*Engine, Dt);
+	Hold(0.05f, 1.f, false, 6100.f);
+	TestTrue(TEXT("Redline cut reduces boost while retaining shaft speed and positive manifold pressure"),
+		!Engine->GetEngineState().bSpark && Engine->GetTurboSpool() > 0.8f
+		&& Engine->GetIntakeManifoldPressure() > 0.f && Engine->GetIntakeManifoldPressure() < 1.f);
+
+	WarmBoost(*Engine, Dt);
+	Engine->ShutVehicleEngine();
+	Hold(0.15f, 1.f);
+	TestTrue(TEXT("Shutdown with the crank still turning lets the shaft coast without combustion drive"),
+		!Engine->GetEngineState().bFuelInjection && Engine->GetTurboSpool() > 0.6f && Engine->GetTurboSpool() < 0.75f);
+	Hold(5.f, 1.f, false, 0.f);
+	TestTrue(TEXT("At rest, residual outlet and manifold pressures decay even with the pedal held"),
+		Engine->GetEngineState().OperationMode == EVehicleEngineOperationMode::Off
+		&& Engine->GetTurboChargePressure() < 0.001f && FMath::Abs(Engine->GetIntakeManifoldPressure()) < 0.001f);
 
 	Turbo.MaxBoostPressure = 0.f;
 	Engine->SetTurboConfig(Turbo);
