@@ -95,7 +95,10 @@ const TurboSandbox = (() => {
         const fullThrottleRatio = firing && pedal < 1 ?
             manifoldPressureRatio(cylinderDemand, openArea, p.temperature) : manifoldRatio;
         const relativeAirflow = manifoldRatio / fullThrottleRatio;
-        const rotorTarget = firing ? Math.min(1, rpm / p.fullRpm) * relativeAirflow : 0;
+        const airflowSpeed = Math.min(1, rpm / p.fullRpm) * relativeAirflow;
+        // Assume the allowed drive power scales with pedal and steady shaft losses with speed squared.
+        const driverSpeedLimit = Math.sqrt(pedal);
+        const rotorTarget = firing ? Math.min(airflowSpeed, driverSpeedLimit) : 0;
         const rotorTime = rotorTarget > s.rotor ? p.rise : p.rotorCoast;
         s.rotor += (rotorTarget - s.rotor) * responseFraction(rotorTime);
 
