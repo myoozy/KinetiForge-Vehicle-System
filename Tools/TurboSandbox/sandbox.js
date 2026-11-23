@@ -12,7 +12,15 @@
     const SAMPLE_TICKS = 4;
     const HISTORY_SECONDS = 16;
     const colors = { pipe: "#6ee5ce", manifold: "#87aaff", v2Pipe: "#ffc681", v2Manifold: "#eca8d3",
-        legacy: "#c0cad3", prototypePipe: "#be9ef7", prototypeManifold: "#f5db80" };
+        legacy: "#c0cad3", pedalBoostLimit: "#f5db80", capRpmFirst: "#be9ef7", capShaftLast: "#83c8f1",
+        pedalPrototype: "#8fd4ed", airflowPrototype: "#e9ab98" };
+    const prototypeTraces = [
+        ["show-pedal-boost-limit", "pedalBoostLimit", "按踏板限增压", colors.pedalBoostLimit, false],
+        ["show-cap-rpm-first", "capRpmFirst", "线性插值", colors.capRpmFirst, true],
+        ["show-cap-shaft-last", "capShaftLast", "先乘后限", colors.capShaftLast, true],
+        ["show-pedal-prototype", "prototype", "原轴速目标", colors.pedalPrototype, true],
+        ["show-airflow-prototype", "airflowPrototype", "气流估算", colors.airflowPrototype, true]
+    ];
     const chartChannels = {
         torque: { unit: "Nm", min: -50, max: 100, interval: 100, read: engine => engine.torque },
         rpm: { unit: "RPM", min: 0, max: 2000, interval: 2000, read: engine => engine.rpm },
@@ -29,9 +37,7 @@
     ];
     const prototypeFields = [
         ["rotorCoast", "转子滑行 T95 · s", 0.02, 5, 0.01, "无驱动时，转子从当前速度下降 95% 的时间。"],
-        ["chargeTime", "管压响应 T95 · s", 0.02, 5, 0.01, "泄压阀关闭且转子状态不变时，管压走完 95% 变化的时间。"],
-        ["blowOffTime", "BOV 泄压 T95 · s", 0.02, 5, 0.01, "无压气机补气、节气门全关时，释放 95% 可泄表压的参考时间。"],
-        ["blowOffCrack", "BOV 开始开启压差 · bar", 0, 1, 0.01, "管压高于歧管压力这么多时开始泄压。"]
+        ["manifoldTime", "歧管压力响应 T95 · s", 0.02, 5, 0.01, "在压力目标固定时，歧管压力完成 95% 变化所用的时间。"]
     ];
     const groups = [
         ["涡轮高级规格", false, [
@@ -50,7 +56,7 @@
             ["pumpingPerRpm", "关节气门泵气系数 · Nm/RPM", 0, 0.05, 0.001],
             ["vacuum", "怠速真空 · bar", -0.75, -0.01, 0.01], ["efficiency", "增压扭矩系数", 0, 1, 0.05]
         ]],
-        ["V1.5 与双容积共用气路", false, [
+        ["气流估算与双容积的进气规格", false, [
             ["throttleArea", "节气门全开有效面积 · cm²", 2, 60, 0.5,
                 "面积越小，相同开度和转速下节气门压降越大。"],
             ["displacement", "发动机排量 · L", 0.5, 6, 0.1], ["ve", "容积效率", 0.5, 1.2, 0.01],
@@ -66,7 +72,7 @@
                 "调大后，全开时排气更快，松油尖峰通常更低，补油时可能剩得更少。"],
             ["gateKp", "Wastegate 比例增益 · 1/bar", 0, 12, 0.1], ["gateKi", "Wastegate 积分增益 · 1/(bar·s)", 0, 20, 0.1]
         ]],
-        ["Legacy 和 V2 参考参数", false, [
+        ["Legacy、V2 与 V1.5 参数", false, [
             ["startRpm", "开始有正压 · RPM", 0, 6500, 50],
             ["rise", "转子上升时间 · s", 0.02, 5, 0.01, "Legacy、V2 和 V1.5 共用。在 V1.5 中，这是目标轴速固定时完成 95% 上升所用的时间。"],
             ["fill", "管压建立时间 · s", 0.02, 3, 0.01], ["vent", "泄压时间 · s", 0.02, 5, 0.01],
@@ -154,6 +160,11 @@
         ["rpm", "发动机参考转速 · RPM", 1000, 8500, 50, "定转速模式锁在这里。有负载模式用它作为起始转速和负载曲线的参考。"],
         ["load", "参考转速外部负载 · Nm", 0, 800, 5, "只在有负载模式生效。转速翻倍时，外部负载变成四倍。"]
     ]);
+    const mechanicalIdleThrottle = controls["mechanical-idle-throttle"];
+    mechanicalIdleThrottle.checked = params.useMechanicalIdleThrottle;
+    parameterInputs.set("useMechanicalIdleThrottle", value => { mechanicalIdleThrottle.checked = value; });
+    mechanicalIdleThrottle.addEventListener("change", () =>
+        applyParameter("useMechanicalIdleThrottle", mechanicalIdleThrottle.checked));
     addFields(controls["tuning-settings"], tuningFields);
     addFields(controls["prototype-settings"], prototypeFields);
     for (const [title, open, fields] of groups) {
@@ -303,7 +314,7 @@
         input.removeAttribute("aria-invalid");
         params.boostCurve = points.length ? points : null;
         sim.configure(params);
-        status.textContent = points.length ? `已应用 ${points.length} 个曲线点。` : "已恢复 Legacy 轴速增压关系。";
+        status.textContent = points.length ? `已应用 ${points.length} 个曲线点。` : "已恢复默认轴速平方曲线。";
         startReplay();
     });
     controls["rev-run"].addEventListener("click", () => {
@@ -376,7 +387,7 @@
         sim.reset(benchMode() === "free" ? params.idleRpm : params.rpm);
         resetHistory();
     });
-    for (const id of ["show-legacy", "compare", "show-physical", "window", "channel"]) {
+    for (const id of [...prototypeTraces.map(([id]) => id), "show-legacy", "compare", "show-physical", "window", "channel"]) {
         controls[id].addEventListener("change", () => { needsDraw = true; });
     }
 
@@ -509,10 +520,16 @@
                 Math.abs(point.time - time) < Math.abs(best.time - time) ? point : best);
         }
         const sample = cursor || latest;
-        const pressureTraces = [series("V1.5 管压", colors.prototypePipe, point => point.prototype.boost, true),
-            series("V1.5 歧管", colors.prototypeManifold, point => point.prototype.manifold)];
+        const pressureTraces = [];
         const channel = chartChannels[controls.channel.value];
-        const engineTraces = [series("V1.5", colors.prototypeManifold, point => channel.read(point.prototype))];
+        const engineTraces = [];
+        const visiblePrototypes = prototypeTraces.filter(([id]) => controls[id].checked);
+        for (const [, key, name, color, dashed] of visiblePrototypes) {
+            pressureTraces.push(series(name, color, point => point[key].manifold, dashed));
+            if (controls.channel.value !== "valve") {
+                engineTraces.push(series(name, color, point => channel.read(point[key]), dashed));
+            }
+        }
         if (controls["show-legacy"].checked) {
             pressureTraces.push(series("Legacy 歧管", colors.legacy, point => point.legacy.manifold, true));
             engineTraces.push(series("Legacy", colors.legacy, point => channel.read(point.legacy), true));
@@ -542,12 +559,15 @@
                 engineLow = Math.min(engineLow, value);
             }
         }
-        controls["live-rpm"].textContent = `${Math.round(latest.prototype.rpm)} RPM`;
+        const [, liveKey, liveName] = visiblePrototypes[0] ?? prototypeTraces[0];
+        const liveRpm = Math.round(latest[liveKey].rpm);
+        controls["live-rpm"].textContent = benchMode() === "dyno" ? `${liveRpm} RPM` : `${liveName} ${liveRpm} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
-        const sparkCut = latest.prototype.sparkCut && pedal > 0 ? " · V1.5 断火中" : "";
-        controls["engine-unit"].textContent = channel.unit + sparkCut;
+        const cutting = visiblePrototypes.filter(([, key]) => pedal > 0 && latest[key].sparkCut)
+            .map(([, , name]) => name);
+        controls["engine-unit"].textContent = channel.unit + (cutting.length ? ` · ${cutting.join("、")}断火中` : "");
         controls["engine-load-status"].textContent = benchMode() === "load" ?
-            `V1.5 当前外部负载 ${Math.round(latest.prototype.loadTorque)} Nm。` :
+            `${liveName}的外部负载 ${Math.round(latest[liveKey].loadTorque)} Nm` :
             benchMode() === "free" ? "空挡只模拟发动机自身阻力。" : "试验台保持发动机转速固定。";
         controls["pressure-cursor"].textContent = cursor ?
             `${cursor.time.toFixed(3)} s  ·  油门 ${(100 * cursor.pedal).toFixed(0)}%${cursor.forcedCut ? " · 试验断火" : ""}` :

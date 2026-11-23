@@ -13,7 +13,7 @@
         <header class="masthead">
             <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
             <div class="clock">
-                <div class="clock-readouts"><span id="live-rpm" aria-label="V1.5 发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
+                <div class="clock-readouts"><span id="live-rpm">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
                 <span id="run-state" role="status">运行中 · 固定步长 1 ms</span>
             </div>
         </header>
@@ -47,7 +47,12 @@
                     <header class="chart-heading">
                         <div><h2 id="pressure-heading">进气压力</h2><p>相对环境的表压 · bar</p></div>
                         <div class="trace-toggles">
-                            <label class="toggle"><input type="checkbox" id="show-legacy" checked> Legacy</label>
+                            <label class="toggle"><input type="checkbox" id="show-pedal-boost-limit" checked> 按踏板限增压</label>
+                            <label class="toggle"><input type="checkbox" id="show-cap-rpm-first" checked> 线性插值</label>
+                            <label class="toggle"><input type="checkbox" id="show-cap-shaft-last"> 先乘后限</label>
+                            <label class="toggle"><input type="checkbox" id="show-pedal-prototype"> 原轴速目标</label>
+                            <label class="toggle"><input type="checkbox" id="show-airflow-prototype"> 气流估算</label>
+                            <label class="toggle"><input type="checkbox" id="show-legacy"> Legacy</label>
                             <label class="toggle"><input type="checkbox" id="compare"> V2</label>
                             <label class="toggle"><input type="checkbox" id="show-physical"> 双容积</label>
                         </div>
@@ -59,9 +64,9 @@
 
                 <section class="panel chart-panel" aria-labelledby="engine-heading">
                     <header class="chart-heading">
-                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">RPM</p></div>
+                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">% · 各模型的参考轴速</p></div>
                         <label class="sr-only" for="channel">发动机图表信号</label>
-                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm" selected>发动机转速</option><option value="rotor">涡轮相对轴速</option><option value="valve">BOV 开度</option></select>
+                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm">发动机转速</option><option value="rotor" selected>涡轮相对轴速</option><option value="valve">BOV 开度</option></select>
                     </header>
                     <div class="legend" id="engine-legend"></div>
                     <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
@@ -74,15 +79,18 @@
                     <select id="bench"><option value="load">有负载 · 转速随扭矩变化</option><option value="free">空挡 · 无外部负载</option><option value="dyno">定转速试验台</option></select>
                 </label>
                 <div id="engine-rpm-setting" class="fields"></div>
+                <label class="toggle"><input id="mechanical-idle-throttle" type="checkbox" checked
+                    aria-describedby="mechanical-idle-throttle-help"> 机械怠速油门补偿</label>
+                <p id="mechanical-idle-throttle-help" class="field-help">关闭后，Legacy、V2 和 V1.5 的发动机有效油门直接取踏板开度。Legacy 的涡轮轴速也会随之变化。</p>
                 <p id="engine-load-status" class="field-help"></p>
                 <details open>
-                    <summary>V1.5 涡轮</summary>
+                    <summary>V1.5 共用设置</summary>
                     <div id="prototype-settings" class="fields"></div>
                     <form id="boost-curve-form" class="fields">
                         <label for="boost-curve">增压能力曲线 · 相对轴速, 最大增压比例</label>
                         <textarea id="boost-curve" rows="4" spellcheck="false" aria-describedby="boost-curve-help"
                             placeholder="0, 0&#10;0.4, 0.1&#10;0.7, 0.5&#10;1, 1"></textarea>
-                        <p id="boost-curve-help" class="field-help">两列都用 0–1，轴速递增。比例乘以目标增压得到 bar。自动补齐 (0, 0) 和 (1, 1)，留空沿用 Legacy 的轴速平方关系。</p>
+                        <p id="boost-curve-help" class="field-help">两列都用 0–1，轴速递增。比例乘以目标增压得到 bar。自动补齐 (0, 0) 和 (1, 1)，留空时使用轴速平方曲线，从零轴速开始连续增压。</p>
                         <button type="submit">应用曲线并重放</button>
                         <p id="boost-curve-status" class="field-help" role="status"></p>
                     </form>
