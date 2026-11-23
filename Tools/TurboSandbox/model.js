@@ -13,6 +13,7 @@ const TurboSandbox = (() => {
     const RAD_PER_RPM = 2 * Math.PI / 60;
     const T95 = -Math.log(0.05);
     const DT = 0.001;
+    const LEGACY_PRESSURE_RATE = 3 / 0.1;
     const benchTest = Object.freeze({
         duration: 8, steadyWindow: 1, pressureTolerance: 0.01,
         riseTolerance: 2 * DT, capacityTolerancePa: 1,
@@ -37,10 +38,62 @@ const TurboSandbox = (() => {
         load: 260, startFriction: 50, frictionPerRpm: 0.005, pumpingPerRpm: 0.005, revLimiterTime: 0.05,
         target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
+        boostCurve: null, rotorCoast: 1.2, chargeTime: 0.1, blowOffTime: 0.1, blowOffCrack: 0.22,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
         valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
     });
+
+    function legacyBoostFraction(p, rotor) {
+        const threshold = square(p.startRpm / p.fullRpm);
+        const range = 1 - threshold;
+        return range > 0 ? clamp((square(rotor) - threshold) / range, 0, 1) : 0;
+    }
+
+    function advanceLegacy(p, s, rpm, pedal, throttle) {
+        const blowOff = pedal === 0;
+        s.valve = blowOff && (s.valve || s.rotor > p.startRpm / p.fullRpm);
+        const rotorTarget = Math.min(1, rpm / p.fullRpm) * throttle;
+        const rotorRate = 3 / (blowOff ? p.vent : p.rise);
+        s.rotor += (rotorTarget - s.rotor) * Math.min(1, DT * rotorRate);
+
+        const baseVacuum = p.vacuum * Math.min(1, rpm / p.idleRpm);
+        const restriction = 1 - (p.startRpm > 0 ? Math.min(1, s.rotor * p.fullRpm / p.startRpm) : 1);
+        const vacuum = blowOff ? 0 : baseVacuum * (1 - pedal + pedal * restriction);
+        const target = p.target * legacyBoostFraction(p, s.rotor) + vacuum;
+        s.manifold += (target - s.manifold) * Math.min(1, DT * LEGACY_PRESSURE_RATE);
+    }
+
+    function boostCeiling(p, rpm) {
+        const points = p.boostCurve;
+        if (!points) return p.target * legacyBoostFraction(p, Math.min(1, rpm / p.fullRpm));
+        const index = points.findIndex(point => point.rpm >= rpm);
+        if (index === -1) return points[points.length - 1].bar;
+        const upper = points[index];
+        if (index === 0) return upper.bar;
+        const lower = points[index - 1];
+        return lower.bar + (upper.bar - lower.bar) * (rpm - lower.rpm) / (upper.rpm - lower.rpm);
+    }
+
+    function responseFraction(seconds) {
+        return seconds === 0 ? 1 : -Math.expm1(-DT * T95 / seconds);
+    }
+
+    // Keep a shaft state and stored pipe boost. The throttle only passes a fraction to the manifold.
+    function advanceCurveTurbo(p, s, rpm, pedal, firing, peak) {
+        const ceiling = boostCeiling(p, rpm);
+        const rotorTarget = firing && peak > 0 ? Math.sqrt(ceiling / peak) * pedal : 0;
+        const rotorTime = rotorTarget > s.rotor ? p.rise : p.rotorCoast;
+        s.rotor += (rotorTarget - s.rotor) * responseFraction(rotorTime);
+
+        const pressureTarget = Math.min(ceiling, peak * square(s.rotor));
+        s.boost += (pressureTarget - s.boost) * responseFraction(p.chargeTime);
+        const vacuum = p.vacuum * Math.min(1, rpm / p.idleRpm) * (1 - pedal);
+        const ventableBoost = clamp(s.boost * (1 - pedal) - vacuum - p.blowOffCrack, 0, s.boost);
+        s.valve = ventableBoost > 0;
+        s.boost -= ventableBoost * responseFraction(p.blowOffTime);
+        s.manifold = s.boost * pedal + vacuum;
+    }
 
     // Current C++ V2 air path, shaft, charge pipe, BOV and calibration. ALS is off.
     function v2Air(c, rpm, pedal) {
@@ -328,7 +381,9 @@ const TurboSandbox = (() => {
 
     function create(params = defaults) {
         let p;
-        let v2, physical, v2Config, physicalConfig;
+        let legacy, prototype, v2, physical, v2Config, physicalConfig, peakBoost;
+        let engines;
+        let forcedCut = false;
         let ticks = 0;
 
         function configure(params) {
@@ -337,13 +392,18 @@ const TurboSandbox = (() => {
             if (!p || v2Keys.some(key => next[key] !== p[key])) v2Config = calibrateV2(next);
             p = next;
             physicalConfig = calibratePhysical(p);
+            peakBoost = p.boostCurve ? p.boostCurve.reduce((peak, point) => Math.max(peak, point.bar), 0) : p.target;
         }
 
         function reset(initialRpm = p.rpm) {
             ticks = 0;
+            forcedCut = false;
+            legacy = { rotor: 0, manifold: 0, valve: false, torque: 0 };
+            prototype = { rotor: 0, boost: 0, manifold: 0, valve: false, torque: 0 };
             v2 = v2State(p);
             physical = physicalState(p, physicalConfig.ambient);
-            for (const engine of [v2, physical]) {
+            engines = [legacy, prototype, v2, physical];
+            for (const engine of engines) {
                 engine.rpm = initialRpm;
                 engine.revLimiterTimer = p.revLimiterTime;
                 engine.sparkCut = false;
@@ -351,22 +411,25 @@ const TurboSandbox = (() => {
             }
         }
 
-        function step(pedal, mode) {
+        function step(pedal, mode, sparkCut = false) {
+            forcedCut = sparkCut;
             const fixedRpm = mode === "dyno";
-            const v2Rpm = fixedRpm ? p.rpm : v2.rpm;
-            const physicalRpm = fixedRpm ? p.rpm : physical.rpm;
+            const rpmOf = engine => fixedRpm ? p.rpm : engine.rpm;
+            const v2Rpm = rpmOf(v2);
+            const physicalRpm = rpmOf(physical);
             const idleFriction = p.startFriction + p.frictionPerRpm * p.idleRpm;
             const idleThrottle = idleFriction / (idleFriction + p.naTorque);
             const realThrottle = idleThrottle + (1 - idleThrottle) * pedal;
             const friction = rpm => p.startFriction + rpm * (p.frictionPerRpm + p.pumpingPerRpm * (1 - realThrottle));
-            for (const [engine, rpm] of [[v2, v2Rpm], [physical, physicalRpm]]) {
+            for (const engine of engines) {
                 // The running C++ engine cuts spark above redline and holds it off after RPM falls back.
-                const overRedline = rpm > p.redline;
+                const overRedline = rpmOf(engine) > p.redline;
                 engine.revLimiterTimer = overRedline ? 0 : Math.min(p.revLimiterTime, engine.revLimiterTimer + DT);
-                engine.sparkCut = overRedline || engine.revLimiterTimer < p.revLimiterTime;
+                engine.sparkCut = forcedCut || overRedline || engine.revLimiterTimer < p.revLimiterTime;
             }
-            const v2Firing = pedal > 0 && !v2.sparkCut;
-            const physicalFiring = pedal > 0 && !physical.sparkCut;
+            const firing = engine => pedal > 0 && !engine.sparkCut;
+            const v2Firing = firing(v2);
+            const physicalFiring = firing(physical);
             let gain = 0;
             if (p.target > 0) {
                 gain = advanceV2(v2Config, v2, v2Rpm, pedal, v2Firing, DT);
@@ -381,7 +444,24 @@ const TurboSandbox = (() => {
                 p.naTorque * p.efficiency * Math.max(0, cylinderCharge - 1);
             physical.torque = (physicalFiring ? physicalGross : 0) - physicalFriction;
 
-            for (const [engine, rpm] of [[v2, v2Rpm], [physical, physicalRpm]]) {
+            if (p.target > 0) {
+                advanceLegacy(p, legacy, rpmOf(legacy), pedal, realThrottle);
+            } else {
+                Object.assign(legacy, { rotor: 0, manifold: 0, valve: false });
+            }
+            if (peakBoost > 0) {
+                advanceCurveTurbo(p, prototype, rpmOf(prototype), pedal, firing(prototype), peakBoost);
+            } else {
+                Object.assign(prototype, { rotor: 0, boost: 0, manifold: 0, valve: false });
+            }
+            for (const engine of [legacy, prototype]) {
+                const losses = friction(rpmOf(engine));
+                const multiplier = Math.max(0, 1 + p.efficiency * engine.manifold);
+                engine.torque = (firing(engine) ? (p.naTorque + losses) * realThrottle * multiplier : 0) - losses;
+            }
+
+            for (const engine of engines) {
+                const rpm = rpmOf(engine);
                 engine.loadTorque = mode === "load" ? p.load * square(rpm / p.rpm) : 0;
                 const rpmChange = (engine.torque - engine.loadTorque) * DT / (p.crankInertia * RAD_PER_RPM);
                 // Idle speed floor is a bench simplification, shared by both engines.
@@ -391,7 +471,7 @@ const TurboSandbox = (() => {
         }
 
         function sample(pedal) {
-            return { time: ticks * DT, pedal, v2: { ...v2 },
+            return { time: ticks * DT, pedal, forcedCut, legacy: { ...legacy }, prototype: { ...prototype }, v2: { ...v2 },
                 physical: { ...physical, manifold: (physical.manifold - physicalConfig.ambient) / PA_PER_BAR } };
         }
 

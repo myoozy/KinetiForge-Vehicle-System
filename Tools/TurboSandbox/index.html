@@ -13,7 +13,7 @@
         <header class="masthead">
             <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
             <div class="clock">
-                <div class="clock-readouts"><span id="live-rpm" aria-label="双容积发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
+                <div class="clock-readouts"><span id="live-rpm" aria-label="曲线原型发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
                 <span id="run-state" role="status">运行中 · 固定步长 1 ms</span>
             </div>
         </header>
@@ -25,6 +25,7 @@
                         <button id="replay" class="primary" type="button">重放松油再踩</button>
                         <button type="button" data-replay-duration="0.15">短松 0.15 s</button>
                         <button type="button" data-replay-duration="0.60">长松 0.60 s</button>
+                        <button id="cut-replay" type="button">断火再点火</button>
                         <button id="rev-run" type="button">空挡拉到红线</button>
                         <button id="pause" type="button">暂停</button>
                         <button id="step" type="button" disabled>单步 1 ms</button>
@@ -36,7 +37,7 @@
                         <button id="lift" type="button">按住松油</button>
                     </div>
                     <div class="scenario">
-                        <label>重放松油 <input id="lift-duration" type="number" min="0.02" max="5" step="0.01" value="0.45"> s</label>
+                        <label>松油／断火时长 <input id="lift-duration" type="number" min="0.02" max="5" step="0.01" value="0.45"> s</label>
                         <label>松到 <input id="lift-pedal" type="number" min="0" max="99" step="1" value="0"> %</label>
                         <label>时间窗 <select id="window"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option><option value="16">16 s</option></select></label>
                     </div>
@@ -45,7 +46,11 @@
                 <section class="panel chart-panel" aria-labelledby="pressure-heading">
                     <header class="chart-heading">
                         <div><h2 id="pressure-heading">进气压力</h2><p>相对环境的表压 · bar</p></div>
-                        <label class="toggle"><input type="checkbox" id="compare" checked> 叠加 C++ V2 对照</label>
+                        <div class="trace-toggles">
+                            <label class="toggle"><input type="checkbox" id="show-legacy" checked> Legacy</label>
+                            <label class="toggle"><input type="checkbox" id="compare"> V2</label>
+                            <label class="toggle"><input type="checkbox" id="show-physical"> 双容积</label>
+                        </div>
                     </header>
                     <div class="legend" id="pressure-legend"></div>
                     <canvas id="pressure-chart" role="img" aria-label="节气门前管压与节气门后歧管压力的时间曲线"></canvas>
@@ -70,6 +75,18 @@
                 </label>
                 <div id="engine-rpm-setting" class="fields"></div>
                 <p id="engine-load-status" class="field-help"></p>
+                <details open>
+                    <summary>Legacy 曲线原型</summary>
+                    <div id="prototype-settings" class="fields"></div>
+                    <form id="boost-curve-form" class="fields">
+                        <label for="boost-curve">最大增压曲线 · 发动机 RPM, bar</label>
+                        <textarea id="boost-curve" rows="4" spellcheck="false" aria-describedby="boost-curve-help"
+                            placeholder="1200, 0&#10;3500, 1&#10;5500, 1&#10;7000, 0.75"></textarea>
+                        <p id="boost-curve-help" class="field-help">每行一个点。转速递增，表压 0–3 bar。留空时沿用 Legacy 的全油门稳态增压。</p>
+                        <button type="submit">应用曲线并重放</button>
+                        <p id="boost-curve-status" class="field-help" role="status"></p>
+                    </form>
+                </details>
                 <label class="bench-mode" for="turbo-preset">双容积涡轮预设
                     <select id="turbo-preset">
                         <option value="quick">小涡轮 · 低转响应</option>
@@ -111,7 +128,7 @@
                         <p id="map-feedback" class="field-help" role="status"></p>
                     </form>
                 </details>
-                <p class="scope-note">对照移植了现版 V2 的气路和转子计算。两边共用简化发动机，ALS 关闭。</p>
+                <p class="scope-note">各模型共用简化发动机和试验输入，ALS 关闭。</p>
             </aside>
         </div>
     </main>

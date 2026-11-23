@@ -2,9 +2,9 @@
 
 Open `index.html` in a browser. It runs locally without dependencies or a server.
 
-- **重放松油再踩** starts both models from the same eight-second full-throttle preconditioning procedure. After one simulated second it applies the selected lift depth and duration, then reapplies full throttle.
+- **重放松油再踩** starts each model from the same eight-second full-throttle preconditioning procedure. After one simulated second it applies the selected lift depth and duration, then reapplies full throttle.
 - Drag the pedal or hold **按住松油** for live input. Pause to inspect a transient or advance it one millisecond at a time. Manual input cancels the replay.
-- **有负载** is the default. It integrates two separate crank speeds against the same load, which rises with the square of RPM. The load readout shows the external torque on the dual-volume engine. **空挡拉到红线** starts both engines at idle, applies full throttle and removes the external load so you can inspect the rev limiter. The RPM chart marks the redline and indicates spark cut. **定转速试验台** holds both engines at the same RPM to isolate the turbo response.
+- **有负载** is the default. Each engine has its own crank speed and uses the same load curve, which rises with the square of RPM. The load readout follows the curve prototype. **空挡拉到红线** starts the engines at idle, applies full throttle and removes the external load so you can inspect the rev limiter. The RPM chart marks the redline and indicates spark cut. **定转速试验台** holds all engines at the same RPM to isolate the turbo response.
 - **短松 0.15 s** and **长松 0.60 s** replay the same setup with different lift durations and open the rotor-speed chart. Set the lift depth independently. Select the fixed-RPM bench to compare transients at the same engine speed.
 - Start from a generic small, medium, or large turbo. **常用调教** exposes requested manifold boost, rated rotor energy in kJ, and the compressor flow scale in kg/s. Hardware edits switch the preset selector to **自定义**. **涡轮高级规格** exposes values such as compressor efficiency and the bearing power loss at rated speed.
 - The relative shaft-speed chart marks the Dual Volume speed limit as 100%. The sandbox does not assign it a shaft RPM. The V2 overlay uses its own speed reference.
@@ -49,3 +49,11 @@ The dual-volume setup uses a generic 2.0 L engine and illustrative turbo presets
 The presets do not represent measured hardware. The model omits measured compressor and turbine maps, surge cycles, flow choking in the compressor, exhaust storage, charge heating, valve inertia, ALS, and ECU torque coordination. The comparator's boost setting and timing parameters retain their V2 meanings. The dual-volume BOV is tuned by valve area and opening pressure, so editing the V2-only vent duration only changes the reference trace.
 
 Background: [Eriksson et al., Modeling of a Turbocharged SI Engine](https://www.vehicular.isy.liu.se/en/Publications/Articles/AAC_01_LE_LN_JB.pdf).
+
+## Browser Legacy comparison
+
+The default traces compare the curve prototype with the Legacy reference. Toggle **V2** or **双容积** to add those models. The bench uses the same engine and pedal inputs for all four. Choose **定转速试验台** for a common RPM, then try **短松 0.15 s**, **长松 0.60 s**, or **断火再点火**. The cut keeps full pedal for the selected duration. Legacy retains its original RPM and throttle driven shaft target during a cut. The prototype removes shaft drive while the spark is off and retains the shaft and pipe states.
+
+Under **Legacy 曲线原型**, leave the curve blank to match Legacy's steady wide-open boost. To change the ceiling, enter one increasing engine-RPM point per line as `RPM, bar` and apply the curve. Points interpolate linearly and hold the endpoint value outside the range. The rotor and pedal can still limit actual delivered boost.
+
+The prototype has separate rotor coast, pressure response, and blow-off times. T95 specifies the time to complete 95% of a change at a fixed reference condition. The blow-off time applies to the pressure above the valve threshold with the throttle shut and no compressor refill. During a replay, rotor speed and pipe pressure keep changing together with the input. The manifold uses a pedal-based pressure and vacuum approximation. The prototype does not simulate exhaust gas storage and runs only in this browser bench.
