@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Curves/CurveFloat.h"
+#include "VehicleUtilities.h"
 #include "VehicleDrivetrainStructs.generated.h"
 
 /*****************************ENGINE******************************/
@@ -108,17 +110,9 @@ struct KINETIFORGE_API FVehicleTurboV15Config
 {
 	GENERATED_BODY()
 
-	/** Linear curve points. X is normalized shaft speed and Y is the fraction of maximum boost. Endpoints (0,0) and (1,1) are implicit. Empty uses Legacy's squared speed mapping. */
+	/** X is normalized shaft speed and Y is the fraction of maximum boost. Endpoints are fixed at (0,0) and (1,1). Empty uses squared shaft speed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "V1.5 Turbo")
-	TArray<FVector2D> PressureCurve;
-
-	/** Reference pressure above the opening threshold decays by 95% in this many seconds with the throttle shut and no compressor refill. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "V1.5 Turbo", meta = (ClampMin = "0.0", Units = "s"))
-	float BlowOffVentTimeSeconds = 0.1f;
-
-	/** The valve vents charge pressure when the pressure drop across the throttle exceeds this value. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Turbo", meta = (ClampMin = "0.0"))
-	float BlowOffCrackBar = 0.22f;
+	FRuntimeFloatCurve PressureCurve;
 
 	/** Total swept displacement in litres. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "0.01"))
@@ -136,6 +130,10 @@ struct KINETIFORGE_API FVehicleTurboV15Config
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "1.0"))
 	float AirTemperatureKelvin = 298.f;
+
+	/** Prepare authored curves on the game thread before passing settings to the solver. */
+	void BakePressureCurve();
+	TOptional<FVehicleLUT<64>> BakedPressureCurve;
 };
 
 USTRUCT(BlueprintType)
@@ -237,9 +235,9 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 
 	/**
 	* Engine RPM where exhaust starts driving the V2 turbo. Lower it to start building boost earlier in the rev range.
-	* Raise it to delay spool-up. In Legacy and the default V1.5 curve it sets the threshold for positive boost.
+	* Raise it to delay spool-up. In Legacy it sets the threshold for positive boost.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", EditCondition = "TurboModel != EVehicleTurboModel::DualVolume", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", EditCondition = "TurboModel == EVehicleTurboModel::Legacy || TurboModel == EVehicleTurboModel::V2", EditConditionHides))
 	float SpoolStartRPM = 1200.f;
 
 	/**
@@ -293,8 +291,8 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float AntiLagTargetPressureRatio = 0.9f;
 
 	/**
-	 * Time in seconds for 95% of the reference charge-pipe pressure rise at fixed rotor speed.
-	 * Shorter times make pressure follow the turbo faster. Longer times give a slower pressure build-up.
+	 * Time in seconds for 95% of the reference charge-pipe pressure rise in V2.
+	 * In V1.5 this is the time for manifold pressure to complete 95% of a change toward a fixed target, in vacuum or boost.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s", EditCondition = "TurboModel == EVehicleTurboModel::V2 || TurboModel == EVehicleTurboModel::V15", EditConditionHides))
 	float PressureBuildDuration = 0.1f;
@@ -356,9 +354,8 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 struct FVehicleTurboV15State
 {
 	float Rotor = 0.f;
-	float ChargeBoost = 0.f;
 	float ManifoldBoost = 0.f;
-	bool bVenting = false;
+	float CompressorBoost = 0.f; // Outlet pressure estimate from current shaft speed, in gauge bar.
 	bool bActive = false;
 };
 

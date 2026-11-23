@@ -141,6 +141,7 @@ void UVehicleEngineComponent::SetNaturallyAspiratedEngineConfig(const FVehicleNa
 void UVehicleEngineComponent::SetTurboConfig(const FVehicleEngineTurboConfig& NewConfig)
 {
 	TurboConfig = NewConfig;
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
 	RatedTurboTorque.Reset();
 	if (!bPowerUnitBridgeBound.Load() && TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
 	{
@@ -180,6 +181,7 @@ float UVehicleEngineComponent::GetRatedTurboTorque() const
 void UVehicleEngineComponent::UpdateCachedLookUpTables()
 {
 	RatedTurboTorque.Reset();
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
 	if (IsValid(NAConfig.EngineTorqueCurve))
 	{
 		CachedTorqueLUT.CopyFromRichCurve(
@@ -201,6 +203,7 @@ FVehicleEngineRuntimeSettings UVehicleEngineComponent::CaptureRuntimeSettings() 
 	FVehicleEngineRuntimeSettings Settings;
 	Settings.Parameters = FVehicleEngineParameters::FromConfig(NAConfig);
 	Settings.TurboConfig = TurboConfig;
+	Settings.TurboConfig.V15.PressureCurve = FRuntimeFloatCurve();
 	Settings.ExhaustConfig = ExhaustConfig;
 	Settings.TorqueLUT = CachedTorqueLUT;
 	if (TurboConfig.TurboModel != EVehicleTurboModel::Legacy)
@@ -317,6 +320,8 @@ void UVehicleEngineComponent::OnRegister()
 {
 	PhysicsOwnership.InvalidateOwnerAndWait();
 	Super::OnRegister();
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
+	RatedTurboTorque.Reset();
 }
 
 void UVehicleEngineComponent::OnUnregister()

@@ -30,15 +30,13 @@ namespace
 			const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
 			Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
 		}
-		if (bEnabled)
+		if (bEnabled && TurboConfig.V15.BakedPressureCurve.IsSet())
 		{
-			for (const FVector2D& Key : TurboConfig.V15.PressureCurve)
+			const int32 LastSample = TurboConfig.V15.BakedPressureCurve->Num() - 1;
+			for (int32 Index = 1; Index < LastSample; ++Index)
 			{
-				if (Key.X > 0.0 && Key.X < 1.0)
-				{
-					const float RPM = FMath::Clamp(static_cast<float>(Key.X) * TurboConfig.FullBoostRPM, IdleRPM, MaxRPM);
-					Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
-				}
+				const float RPM = TurboConfig.FullBoostRPM * (static_cast<float>(Index) / LastSample);
+				if (RPM > IdleRPM && RPM < MaxRPM) Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
 			}
 		}
 		return FMath::Max(0.f, Peak);
@@ -214,7 +212,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		{
 			Turbo.bActive = true;
 			VehicleTurboV15::Advance(TurboConfig, Turbo, Parameters.EngineIdleRPM, AbsolutRPM,
-				State.RawThrottleInput, bCombustion, DeltaTime, bShouldTriggerTurboBlowOffCallback);
+				State.RawThrottleInput, bCombustion, DeltaTime);
 			IndicatedTorque *= VehicleTurboV15::TorqueMultiplier(TurboConfig, Turbo.ManifoldBoost);
 		}
 		else
@@ -223,7 +221,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		}
 		State.TurboSpool = Turbo.Rotor;
 		State.TurboPressure = Turbo.ManifoldBoost;
-		State.bIsTurboBlowingOff = Turbo.bVenting;
+		State.bIsTurboBlowingOff = false;
 	}
 	else if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
 	{

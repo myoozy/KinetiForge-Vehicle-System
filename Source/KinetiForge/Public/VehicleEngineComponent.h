@@ -176,12 +176,12 @@ public:
 		return State.DualVolumeTurbo.bActive || State.TurboV15.bActive ? State.TurboPressure : FMath::Max(-1.f, State.TurboPressure);
 	}
 
-	/** Gauge pressure in bar upstream of the throttle. Legacy approximates it with positive boost. */
+	/** Gauge pressure in bar upstream of the throttle. V1.5 estimates it from shaft speed. Legacy uses positive boost. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboChargePressure()
 	{
 		if (State.DualVolumeTurbo.bActive) return State.DualVolumeTurbo.ChargeBoost;
-		if (State.TurboV15.bActive) return State.TurboV15.ChargeBoost;
+		if (State.TurboV15.bActive) return State.TurboV15.CompressorBoost;
 		return State.TurboV2.bActive ? State.TurboV2.ChargeBoost : FMath::Max(0.f, State.TurboPressure);
 	}
 

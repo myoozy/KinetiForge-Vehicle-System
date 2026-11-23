@@ -9,12 +9,17 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "UObject/StrongObjectPtr.h"
+#include "VehiclePowerUnitBridge.h"
 
 // Calls production code on an unregistered transient component. No world, asset
 // edits, copied simulation equations, or public state setters are required.
 struct FVehicleEngineLegacyProbe
 {
 	static FVehicleEngineSimState& State(UVehicleEngineComponent& Engine) { return Engine.State; }
+	static FVehicleEngineRuntimeSettings CaptureSettings(const UVehicleEngineComponent& Engine)
+	{
+		return Engine.CaptureRuntimeSettings();
+	}
 	static void ExhaustStep(UVehicleEngineComponent& Engine, float Dt) { Engine.UpdateExhaust(Dt); }
 	static void PinRPM(UVehicleEngineComponent& Engine, float RPM)
 	{
@@ -205,6 +210,18 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	{
 		for (int32 I = 0; I < FMath::RoundToInt(Time / Dt); ++I) DynoStep(*Engine, Dt, Pedal, bSparkCut, RPM);
 	};
+	constexpr float TipInRPM = 4200.f;
+	Hold(0.5f, 0.f, false, TipInRPM);
+	const float Vacuum = Engine->GetIntakeManifoldPressure();
+	DynoStep(*Engine, 0.001f, 1.f, false, TipInRPM);
+	TestTrue(TEXT("The first millisecond of tip-in retains most of the manifold vacuum"),
+		Vacuum < -0.19f && Engine->GetIntakeManifoldPressure() > Vacuum
+		&& Engine->GetIntakeManifoldPressure() < Vacuum + 0.01f);
+	TestTrue(TEXT("The default square curve makes positive outlet head from the first shaft movement"),
+		Engine->GetTurboChargePressure() > 0.f);
+	Hold(0.1f, 1.f, false, TipInRPM);
+	TestTrue(TEXT("Cold tip-in crosses atmospheric pressure"), Engine->GetIntakeManifoldPressure() > 0.f);
+
 	Hold(5.f, 0.5f);
 	TestTrue(TEXT("Half pedal limits relative shaft speed to the square root of half power"),
 		FMath::IsNearlyEqual(Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f));
@@ -213,11 +230,20 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Charge gauge pressure reads upstream of the throttle"),
 		Engine->GetTurboChargePressure() > Engine->GetIntakeManifoldPressure());
 
-	Turbo.V15.PressureCurve = { FVector2D(0.8, 0.5), FVector2D(0.6, 0.25) };
+	TStrongObjectPtr<UCurveFloat> AssetCurve(NewObject<UCurveFloat>());
+	AssetCurve->FloatCurve.AddKey(0.8f, 0.5f);
+	AssetCurve->FloatCurve.AddKey(0.6f, 0.25f);
+	Turbo.V15.PressureCurve.ExternalCurve = AssetCurve.Get();
 	Engine->SetTurboConfig(Turbo);
+	const auto Settings = FVehicleEngineLegacyProbe::CaptureSettings(*Engine);
+	TestTrue(TEXT("Runtime settings carry only the baked 64-sample curve"),
+		!Settings.TurboConfig.V15.PressureCurve.ExternalCurve
+		&& Settings.TurboConfig.V15.PressureCurve.EditorCurveData.GetNumKeys() == 0
+		&& Settings.TurboConfig.V15.BakedPressureCurve.IsSet()
+		&& Settings.TurboConfig.V15.BakedPressureCurve->Num() == 64);
 	Hold(2.f, 0.5f);
 	const float Fraction = FMath::Lerp(0.25f, 0.5f, (FMath::Sqrt(0.5f) - 0.6f) / 0.2f);
-	TestTrue(TEXT("Custom normalized curve interpolates unordered points"),
+	TestTrue(TEXT("Baked asset curve interpolates normalized pressure"),
 		FMath::IsNearlyEqual(Engine->GetTurboChargePressure(), Fraction, 0.001f));
 
 	WarmBoost(*Engine, Dt);
@@ -233,11 +259,20 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 
 	Hold(0.15f, 0.f);
 	const float ShortLiftSpool = Engine->GetTurboSpool();
-	TestTrue(TEXT("Lift vents the pipe and shows vacuum without stopping the shaft"),
-		Engine->GetEngineState().bIsTurboBlowingOff && ShortLiftSpool > 0.6f
-		&& Engine->GetTurboChargePressure() < 0.4f && Engine->GetIntakeManifoldPressure() < 0.f);
-	Hold(0.45f, 0.f);
+	const float LiftVacuum = Engine->GetIntakeManifoldPressure();
+	TestTrue(TEXT("Lift builds vacuum while the shaft coasts"),
+		!Engine->GetEngineState().bIsTurboBlowingOff && ShortLiftSpool > 0.6f && LiftVacuum < 0.f);
+	DynoStep(*Engine, 0.001f, 1.f);
+	TestTrue(TEXT("Short-lift tip-in starts from the remaining vacuum"),
+		Engine->GetIntakeManifoldPressure() > LiftVacuum && Engine->GetIntakeManifoldPressure() < 0.f);
+	Hold(0.1f, 1.f);
+	const float ShortRecovery = Engine->GetIntakeManifoldPressure();
+	WarmBoost(*Engine, Dt);
+	Hold(0.6f, 0.f);
 	TestTrue(TEXT("Longer lift loses more shaft speed"), Engine->GetTurboSpool() < ShortLiftSpool);
+	Hold(0.1f, 1.f);
+	TestTrue(TEXT("More remaining shaft speed makes short-lift recovery stronger"),
+		Engine->GetIntakeManifoldPressure() < ShortRecovery);
 
 	WarmBoost(*Engine, Dt);
 	Hold(0.15f, 1.f, true);
