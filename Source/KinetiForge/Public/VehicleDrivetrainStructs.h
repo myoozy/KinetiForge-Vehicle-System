@@ -114,23 +114,6 @@ struct KINETIFORGE_API FVehicleTurboV15Config
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "V1.5 Turbo")
 	FRuntimeFloatCurve PressureCurve;
 
-	/** Total swept displacement in litres. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "0.01"))
-	float DisplacementLitres = 2.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "0.01"))
-	float VolumetricEfficiency = 0.9f;
-
-	/** Diameter of a circular opening with the same effective area as the fully open throttle. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "0.01", ForceUnits = "mm"))
-	float ThrottleEquivalentDiameterMm = 55.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "0.01"))
-	float AmbientPressureBar = 1.01325f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "V1.5 Air Path", meta = (ClampMin = "1.0"))
-	float AirTemperatureKelvin = 298.f;
-
 	/** Prepare authored curves on the game thread before passing settings to the solver. */
 	void BakePressureCurve();
 	TOptional<FVehicleLUT<64>> BakedPressureCurve;
@@ -225,7 +208,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 
 	/**
 	* Reference manifold gauge pressure in bar at EngineIdleRPM, with the throttle closed and no boost.
-	* Dual Volume uses it to size the idle air bypass. V1.5 uses it as the idle bypass vacuum limit.
+	* Dual Volume uses it to size the idle air bypass. V1.5 weights this vacuum by the closed portion of pedal travel.
 	* More negative values deepen vacuum and require a larger pressure drop on lift to open the V2 blow-off valve.
 	* Values closer to zero reduce vacuum and lower that threshold. At zero, throttle lift creates no pressure drop to trigger the valve.
 	* Legacy uses this as its low-throttle vacuum estimate.

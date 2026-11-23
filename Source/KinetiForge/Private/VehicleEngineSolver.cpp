@@ -21,7 +21,7 @@ namespace
 			const float BaseTorque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
 			if (!bEnabled) return BaseTorque;
 			const float MechanicalLoss = Parameters.StartFriction + RPM * Parameters.FrictionCoefficient;
-			const float Boost = VehicleTurboV15::SteadyManifoldBoost(TurboConfig, IdleRPM, RPM);
+			const float Boost = VehicleTurboV15::SteadyManifoldBoost(TurboConfig, RPM);
 			return (BaseTorque + MechanicalLoss) * VehicleTurboV15::TorqueMultiplier(TurboConfig, Boost) - MechanicalLoss;
 		};
 		float Peak = bEnabled ? TorqueAtRPM(FMath::Clamp(TurboConfig.FullBoostRPM, IdleRPM, MaxRPM)) : 0.f;

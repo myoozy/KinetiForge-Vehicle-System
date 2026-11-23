@@ -222,13 +222,21 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	Hold(0.1f, 1.f, false, TipInRPM);
 	TestTrue(TEXT("Cold tip-in crosses atmospheric pressure"), Engine->GetIntakeManifoldPressure() > 0.f);
 
-	Hold(5.f, 0.5f);
-	TestTrue(TEXT("Half pedal limits relative shaft speed to the square root of half power"),
-		FMath::IsNearlyEqual(Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f));
-	TestTrue(TEXT("Half pedal has moderate manifold boost"), Engine->GetIntakeManifoldPressure() > 0.4f
-		&& Engine->GetIntakeManifoldPressure() < 0.5f);
-	TestTrue(TEXT("Charge gauge pressure reads upstream of the throttle"),
-		Engine->GetTurboChargePressure() > Engine->GetIntakeManifoldPressure());
+	Hold(5.f, 0.01f, false, 1500.f);
+	TestNearlyEqual(TEXT("At low RPM the pedal speed scales the RPM-based shaft target"),
+		Engine->GetTurboSpool(), 1500.f / Turbo.FullBoostRPM * FMath::Sqrt(0.01f), 0.001f);
+	Hold(5.f, 0.5f, false, 5500.f);
+	TestNearlyEqual(TEXT("Half pedal still limits shaft speed above the full boost RPM"),
+		Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f);
+	TestNearlyEqual(TEXT("Half pedal uses the boost curve and half of the vacuum reference"),
+		Engine->GetIntakeManifoldPressure(), 0.4f, 0.001f);
+
+	WarmBoost(*Engine, Dt);
+	Hold(0.1f, 0.5f);
+	TestTrue(TEXT("Half lift lowers manifold pressure without immediately slowing the shaft or its outlet pressure"),
+		Engine->GetTurboSpool() > 0.9f && Engine->GetTurboChargePressure() > 0.8f);
+	TestNearlyEqual(TEXT("Sustained half lift decays 95 percent toward the 0.4 bar target in 100 ms"),
+		Engine->GetIntakeManifoldPressure(), 0.43f, 0.001f);
 
 	TStrongObjectPtr<UCurveFloat> AssetCurve(NewObject<UCurveFloat>());
 	AssetCurve->FloatCurve.AddKey(0.8f, 0.5f);
@@ -241,10 +249,12 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 		&& Settings.TurboConfig.V15.PressureCurve.EditorCurveData.GetNumKeys() == 0
 		&& Settings.TurboConfig.V15.BakedPressureCurve.IsSet()
 		&& Settings.TurboConfig.V15.BakedPressureCurve->Num() == 64);
-	Hold(2.f, 0.5f);
+	Hold(5.f, 0.5f);
 	const float Fraction = FMath::Lerp(0.25f, 0.5f, (FMath::Sqrt(0.5f) - 0.6f) / 0.2f);
 	TestTrue(TEXT("Baked asset curve interpolates normalized pressure"),
 		FMath::IsNearlyEqual(Engine->GetTurboChargePressure(), Fraction, 0.001f));
+	TestNearlyEqual(TEXT("The manifold target uses the same baked curve with partial-throttle vacuum"),
+		Engine->GetIntakeManifoldPressure(), Fraction - 0.1f, 0.001f);
 
 	WarmBoost(*Engine, Dt);
 	TestTrue(TEXT("The normalized curve has an implicit full-speed endpoint"), Engine->GetTurboChargePressure() > 0.99f);
