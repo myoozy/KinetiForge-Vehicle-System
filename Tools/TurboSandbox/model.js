@@ -78,19 +78,37 @@ const TurboSandbox = (() => {
         return seconds === 0 ? 1 : -Math.expm1(-DT * T95 / seconds);
     }
 
-    // Keep a shaft state and stored pipe boost. The throttle only passes a fraction to the manifold.
-    function advanceCurveTurbo(p, s, rpm, pedal, firing) {
-        const rotorTarget = firing ? Math.min(1, rpm / p.fullRpm) * pedal : 0;
+    // Balance throttle flow against cylinder demand at a unit pipe pressure. Both flows
+    // scale with absolute pressure, so the ratio also applies to the current pipe pressure.
+    function manifoldPressureRatio(cylinderDemand, throttleArea, temperature) {
+        if (cylinderDemand === 0) return 1;
+        if (throttleArea === 0) return 0;
+        return bisect(0, 1, ratio => cylinderDemand * ratio - nozzle(1, ratio, throttleArea, temperature),
+            benchTest.capacityTolerancePa / PA_PER_BAR);
+    }
+
+    function advanceCurveTurbo(p, airPath, s, rpm, pedal, firing) {
+        const cylinderDemand = airPath.cylinderFlowPerRpmPa * rpm;
+        const openArea = airPath.openThrottleArea;
+        const area = openArea * pedal;
+        const manifoldRatio = manifoldPressureRatio(cylinderDemand, area, p.temperature);
+        const fullThrottleRatio = firing && pedal < 1 ?
+            manifoldPressureRatio(cylinderDemand, openArea, p.temperature) : manifoldRatio;
+        const relativeAirflow = manifoldRatio / fullThrottleRatio;
+        const rotorTarget = firing ? Math.min(1, rpm / p.fullRpm) * relativeAirflow : 0;
         const rotorTime = rotorTarget > s.rotor ? p.rise : p.rotorCoast;
         s.rotor += (rotorTarget - s.rotor) * responseFraction(rotorTime);
 
         const pressureTarget = p.target * shaftBoostFraction(p, s.rotor);
         s.boost += (pressureTarget - s.boost) * responseFraction(p.chargeTime);
-        const vacuum = p.vacuum * Math.min(1, rpm / p.idleRpm) * (1 - pedal);
-        const ventableBoost = clamp(s.boost * (1 - pedal) - vacuum - p.blowOffCrack, 0, s.boost);
+        // Keep the Legacy vacuum reference as an ideal ambient-fed idle bypass.
+        const idlePressure = p.ambient + p.vacuum * Math.min(1, rpm / p.idleRpm);
+        const manifoldPressure = boost => Math.max(idlePressure, (p.ambient + boost) * manifoldRatio);
+        const pressureDrop = p.ambient + s.boost - manifoldPressure(s.boost);
+        const ventableBoost = clamp(pressureDrop - p.blowOffCrack, 0, s.boost);
         s.valve = ventableBoost > 0;
         s.boost -= ventableBoost * responseFraction(p.blowOffTime);
-        s.manifold = s.boost * pedal + vacuum;
+        s.manifold = manifoldPressure(s.boost) - p.ambient;
     }
 
     // Current C++ V2 air path, shaft, charge pipe, BOV and calibration. ALS is off.
@@ -447,7 +465,7 @@ const TurboSandbox = (() => {
                 Object.assign(legacy, { rotor: 0, manifold: 0, valve: false });
             }
             if (p.target > 0) {
-                advanceCurveTurbo(p, prototype, rpmOf(prototype), pedal, firing(prototype));
+                advanceCurveTurbo(p, physicalConfig, prototype, rpmOf(prototype), pedal, firing(prototype));
             } else {
                 Object.assign(prototype, { rotor: 0, boost: 0, manifold: 0, valve: false });
             }
