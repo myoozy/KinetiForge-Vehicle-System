@@ -21,7 +21,7 @@
         valve: { unit: "%", min: 0, max: 100, interval: 25, read: engine => 100 * engine.valve }
     };
     const tuningFields = [
-        ["target", "目标增压 · bar", 0, 3, 0.05, "全油门增压基准。曲线原型填入自定义曲线后使用曲线上的表压。"],
+        ["target", "目标增压 · bar", 0, 3, 0.05, "全油门增压基准。V1.5 用它乘以轴速曲线给出的增压比例。"],
         ["rotorEnergy", "转子储能 · kJ", ...benchTest.rotorEnergyRange, "any",
             "转子在 100% 轴速存了多少能量。调大后通常起转更慢、松油掉速也更慢。", JOULES_PER_KILOJOULE],
         ["freeFlow", "压气机流量能力 · kg/s", ...benchTest.freeFlowRange, "any",
@@ -65,7 +65,7 @@
         ]],
         ["Legacy 和 V2 参考参数", false, [
             ["startRpm", "开始有正压 · RPM", 0, 6500, 50],
-            ["rise", "转子上升时间 · s", 0.02, 5, 0.01, "Legacy、V2 和曲线原型共用。曲线原型表示目标轴速固定时完成 95% 上升所用的时间。"],
+            ["rise", "转子上升时间 · s", 0.02, 5, 0.01, "Legacy、V2 和 V1.5 共用。在 V1.5 中，这是目标轴速固定时完成 95% 上升所用的时间。"],
             ["fill", "管压建立时间 · s", 0.02, 3, 0.01], ["vent", "泄压时间 · s", 0.02, 5, 0.01],
             ["fullRpm", "全增压参考引擎转速 · RPM", 1500, 8500, 50],
             ["coast", "转子空载衰减 T95 · s", 0.1, 5, 0.05], ["reserve", "压气机压力余量 · %", 5, 200, 1]
@@ -286,19 +286,21 @@
         const points = [];
         for (const row of rows) {
             const terms = row.split(/[,，]/).map(term => term.trim());
-            const [rpm, bar] = terms.map(Number);
-            if (terms.length !== 2 || terms.includes("") || !Number.isFinite(rpm) || rpm < 0 ||
-                !Number.isFinite(bar) || bar < 0 || bar > 3 || (points.length && rpm <= points.at(-1).rpm)) {
+            const [shaft, pressure] = terms.map(Number);
+            if (terms.length !== 2 || terms.includes("") || !Number.isFinite(shaft) || shaft < 0 || shaft > 1 ||
+                !Number.isFinite(pressure) || pressure < 0 || pressure > 1 ||
+                (points.length && shaft <= points.at(-1).shaft) || (shaft === 0 && pressure !== 0) ||
+                (shaft === 1 && pressure !== 1)) {
                 input.setAttribute("aria-invalid", "true");
                 status.textContent = `检查这一行：${row}`;
                 return;
             }
-            points.push({ rpm, bar });
+            points.push({ shaft, pressure });
         }
         input.removeAttribute("aria-invalid");
         params.boostCurve = points.length ? points : null;
         sim.configure(params);
-        status.textContent = points.length ? `已应用 ${points.length} 个曲线点。` : "已恢复 Legacy 稳态增压。";
+        status.textContent = points.length ? `已应用 ${points.length} 个曲线点。` : "已恢复 Legacy 轴速增压关系。";
         startReplay();
     });
     controls["rev-run"].addEventListener("click", () => {
@@ -504,10 +506,10 @@
                 Math.abs(point.time - time) < Math.abs(best.time - time) ? point : best);
         }
         const sample = cursor || latest;
-        const pressureTraces = [series("原型管压", colors.prototypePipe, point => point.prototype.boost, true),
-            series("原型歧管", colors.prototypeManifold, point => point.prototype.manifold)];
+        const pressureTraces = [series("V1.5 管压", colors.prototypePipe, point => point.prototype.boost, true),
+            series("V1.5 歧管", colors.prototypeManifold, point => point.prototype.manifold)];
         const channel = chartChannels[controls.channel.value];
-        const engineTraces = [series("曲线原型", colors.prototypeManifold, point => channel.read(point.prototype))];
+        const engineTraces = [series("V1.5", colors.prototypeManifold, point => channel.read(point.prototype))];
         if (controls["show-legacy"].checked) {
             pressureTraces.push(series("Legacy 歧管", colors.legacy, point => point.legacy.manifold, true));
             engineTraces.push(series("Legacy", colors.legacy, point => channel.read(point.legacy), true));
@@ -539,10 +541,10 @@
         }
         controls["live-rpm"].textContent = `${Math.round(latest.prototype.rpm)} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
-        const sparkCut = latest.prototype.sparkCut && pedal > 0 ? " · 原型断火中" : "";
+        const sparkCut = latest.prototype.sparkCut && pedal > 0 ? " · V1.5 断火中" : "";
         controls["engine-unit"].textContent = channel.unit + sparkCut;
         controls["engine-load-status"].textContent = benchMode() === "load" ?
-            `曲线原型当前外部负载 ${Math.round(latest.prototype.loadTorque)} Nm。` :
+            `V1.5 当前外部负载 ${Math.round(latest.prototype.loadTorque)} Nm。` :
             benchMode() === "free" ? "空挡只模拟发动机自身阻力。" : "试验台保持发动机转速固定。";
         controls["pressure-cursor"].textContent = cursor ?
             `${cursor.time.toFixed(3)} s  ·  油门 ${(100 * cursor.pedal).toFixed(0)}%${cursor.forcedCut ? " · 试验断火" : ""}` :

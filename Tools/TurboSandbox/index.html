@@ -13,7 +13,7 @@
         <header class="masthead">
             <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
             <div class="clock">
-                <div class="clock-readouts"><span id="live-rpm" aria-label="曲线原型发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
+                <div class="clock-readouts"><span id="live-rpm" aria-label="V1.5 发动机实时转速">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
                 <span id="run-state" role="status">运行中 · 固定步长 1 ms</span>
             </div>
         </header>
@@ -76,13 +76,13 @@
                 <div id="engine-rpm-setting" class="fields"></div>
                 <p id="engine-load-status" class="field-help"></p>
                 <details open>
-                    <summary>Legacy 曲线原型</summary>
+                    <summary>V1.5 涡轮</summary>
                     <div id="prototype-settings" class="fields"></div>
                     <form id="boost-curve-form" class="fields">
-                        <label for="boost-curve">最大增压曲线 · 发动机 RPM, bar</label>
+                        <label for="boost-curve">增压能力曲线 · 相对轴速, 最大增压比例</label>
                         <textarea id="boost-curve" rows="4" spellcheck="false" aria-describedby="boost-curve-help"
-                            placeholder="1200, 0&#10;3500, 1&#10;5500, 1&#10;7000, 0.75"></textarea>
-                        <p id="boost-curve-help" class="field-help">每行一个点。转速递增，表压 0–3 bar。留空时沿用 Legacy 的全油门稳态增压。</p>
+                            placeholder="0, 0&#10;0.4, 0.1&#10;0.7, 0.5&#10;1, 1"></textarea>
+                        <p id="boost-curve-help" class="field-help">两列都用 0–1，轴速递增。比例乘以目标增压得到 bar。自动补齐 (0, 0) 和 (1, 1)，留空沿用 Legacy 的轴速平方关系。</p>
                         <button type="submit">应用曲线并重放</button>
                         <p id="boost-curve-status" class="field-help" role="status"></p>
                     </form>

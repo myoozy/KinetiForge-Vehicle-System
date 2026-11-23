@@ -64,15 +64,14 @@ const TurboSandbox = (() => {
         s.manifold += (target - s.manifold) * Math.min(1, DT * LEGACY_PRESSURE_RATE);
     }
 
-    function boostCeiling(p, rpm) {
+    function shaftBoostFraction(p, shaft) {
         const points = p.boostCurve;
-        if (!points) return p.target * legacyBoostFraction(p, Math.min(1, rpm / p.fullRpm));
-        const index = points.findIndex(point => point.rpm >= rpm);
-        if (index === -1) return points[points.length - 1].bar;
-        const upper = points[index];
-        if (index === 0) return upper.bar;
-        const lower = points[index - 1];
-        return lower.bar + (upper.bar - lower.bar) * (rpm - lower.rpm) / (upper.rpm - lower.rpm);
+        if (!points) return legacyBoostFraction(p, shaft);
+        if (shaft === 0 || shaft === 1) return shaft;
+        const index = points.findIndex(point => point.shaft >= shaft);
+        const lower = (index === -1 ? points.at(-1) : points[index - 1]) ?? { shaft: 0, pressure: 0 };
+        const upper = points[index] ?? { shaft: 1, pressure: 1 };
+        return lower.pressure + (upper.pressure - lower.pressure) * (shaft - lower.shaft) / (upper.shaft - lower.shaft);
     }
 
     function responseFraction(seconds) {
@@ -80,13 +79,12 @@ const TurboSandbox = (() => {
     }
 
     // Keep a shaft state and stored pipe boost. The throttle only passes a fraction to the manifold.
-    function advanceCurveTurbo(p, s, rpm, pedal, firing, peak) {
-        const ceiling = boostCeiling(p, rpm);
-        const rotorTarget = firing && peak > 0 ? Math.sqrt(ceiling / peak) * pedal : 0;
+    function advanceCurveTurbo(p, s, rpm, pedal, firing) {
+        const rotorTarget = firing ? Math.min(1, rpm / p.fullRpm) * pedal : 0;
         const rotorTime = rotorTarget > s.rotor ? p.rise : p.rotorCoast;
         s.rotor += (rotorTarget - s.rotor) * responseFraction(rotorTime);
 
-        const pressureTarget = Math.min(ceiling, peak * square(s.rotor));
+        const pressureTarget = p.target * shaftBoostFraction(p, s.rotor);
         s.boost += (pressureTarget - s.boost) * responseFraction(p.chargeTime);
         const vacuum = p.vacuum * Math.min(1, rpm / p.idleRpm) * (1 - pedal);
         const ventableBoost = clamp(s.boost * (1 - pedal) - vacuum - p.blowOffCrack, 0, s.boost);
@@ -381,7 +379,7 @@ const TurboSandbox = (() => {
 
     function create(params = defaults) {
         let p;
-        let legacy, prototype, v2, physical, v2Config, physicalConfig, peakBoost;
+        let legacy, prototype, v2, physical, v2Config, physicalConfig;
         let engines;
         let forcedCut = false;
         let ticks = 0;
@@ -392,7 +390,6 @@ const TurboSandbox = (() => {
             if (!p || v2Keys.some(key => next[key] !== p[key])) v2Config = calibrateV2(next);
             p = next;
             physicalConfig = calibratePhysical(p);
-            peakBoost = p.boostCurve ? p.boostCurve.reduce((peak, point) => Math.max(peak, point.bar), 0) : p.target;
         }
 
         function reset(initialRpm = p.rpm) {
@@ -449,8 +446,8 @@ const TurboSandbox = (() => {
             } else {
                 Object.assign(legacy, { rotor: 0, manifold: 0, valve: false });
             }
-            if (peakBoost > 0) {
-                advanceCurveTurbo(p, prototype, rpmOf(prototype), pedal, firing(prototype), peakBoost);
+            if (p.target > 0) {
+                advanceCurveTurbo(p, prototype, rpmOf(prototype), pedal, firing(prototype));
             } else {
                 Object.assign(prototype, { rotor: 0, boost: 0, manifold: 0, valve: false });
             }
