@@ -162,33 +162,65 @@ bool FVehicleEngineLegacySemanticsTest::RunTest(const FString& Parameters)
 	Engine->SetTurboConfig(Turbo);
 	DynoStep(*Engine, Dt, 1.f);
 	TestEqual(TEXT("Zero duration snaps spool to target"), Engine->GetTurboSpool(), 1.f);
+	return true;
+}
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleEngineExhaustEffectsTest, "KinetiForge.Engine.Exhaust.Effects",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleEngineExhaustEffectsTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleEngineLegacyBench;
+	TStrongObjectPtr<UVehicleEngineComponent> Engine(NewObject<UVehicleEngineComponent>());
+	constexpr float Dt = 1.f / 120.f;
 	Configure(*Engine);
 	auto& S = FVehicleEngineLegacyProbe::State(*Engine);
+	DynoStep(*Engine, Dt, 1.f);
+	TestTrue(TEXT("Fired cylinders heat the exhaust"), S.ExhaustHeat > 0.f);
+	S.ExhaustHeat = 0.6f;
+	S.UnburntFuelBuffer = 0.f;
+	DynoStep(*Engine, Dt, 1.f, true, 6100.f);
+	TestTrue(TEXT("Spark cut cools gradually while still sending unburnt fuel into the exhaust"),
+		!S.bSpark && S.bFuelInjection && S.ExhaustHeat < 0.6f && S.ExhaustHeat > 0.5f && S.UnburntFuelBuffer > 0.f);
+
 	S.bFuelInjection = false;
+	S.bSpark = true;
 	S.RealThrottle = 1.f;
+	const float FuelBeforeCut = S.UnburntFuelBuffer;
+	const float HeatBeforeCut = S.ExhaustHeat;
 	FVehicleEngineLegacyProbe::ExhaustStep(*Engine, 1.f);
-	TestTrue(TEXT("Legacy heat rises even without fuel or spark"), S.ExhaustHeat > 0.f);
-	S.RealThrottle = 0.f;
-	S.ExhaustHeat = 0.f;
-	S.UnburntFuelBuffer = 1.f;
-	FVehicleEngineLegacyProbe::ExhaustStep(*Engine, 2.f);
-	TestEqual(TEXT("Large explicit decay step clamps fuel to zero"), S.UnburntFuelBuffer, 0.f);
+	const float FuelAfterCut = S.UnburntFuelBuffer;
+	const float HeatAfterCut = S.ExhaustHeat;
+	TestTrue(TEXT("Fuel cut clears existing fuel and cools the exhaust even with the pedal held"),
+		FuelAfterCut > 0.f && FuelAfterCut < FuelBeforeCut && HeatAfterCut < HeatBeforeCut);
+	S.UnburntFuelBuffer = FuelBeforeCut;
+	S.ExhaustHeat = HeatBeforeCut;
+	for (int32 Step = 0; Step < 120; ++Step)
+	{
+		FVehicleEngineLegacyProbe::ExhaustStep(*Engine, Dt);
+	}
+	TestTrue(TEXT("Heat and fuel evolve consistently across step sizes"),
+		FMath::IsNearlyEqual(S.UnburntFuelBuffer, FuelAfterCut, 1e-6f)
+		&& FMath::IsNearlyEqual(S.ExhaustHeat, HeatAfterCut, 1e-5f));
+
+	FVehicleEngineLegacyProbe::PinRPM(*Engine, 0.f);
+	FVehicleEngineLegacyProbe::ExhaustStep(*Engine, 1.f);
+	TestTrue(TEXT("At rest there is no scavenging flow and the exhaust can still cool"),
+		FMath::IsNearlyEqual(S.UnburntFuelBuffer, FuelAfterCut, 1e-6f) && S.ExhaustHeat < HeatAfterCut);
 
 	Configure(*Engine);
 	auto Exhaust = Engine->GetExhaustConfig();
 	Exhaust.ExhaustScavengingStrength = 0.f;
-	Exhaust.HeatUpRate = Exhaust.CoolDownRate = 0.f;
 	Exhaust.IgnitionProbability = 1.f;
 	Engine->SetExhaustConfig(Exhaust);
 	FVehicleEngineLegacyProbe::PinRPM(*Engine, 3600.f);
-	S.RealThrottle = 1.f; // Keep target heat at the initial heat.
 	S.ExhaustHeat = 0.6f;
 	S.UnburntFuelBuffer = Exhaust.FlameFuelThreshold;
 	FVehicleEngineLegacyProbe::ExhaustStep(*Engine, Dt);
-	TestTrue(TEXT("Threshold event has unit intensity"), FMath::IsNearlyEqual(S.BackfireIntensity, 1.f));
+	TestTrue(TEXT("A hot exhaust can ignite residual fuel after injection ends"),
+		!S.bFuelInjection && FMath::IsNearlyEqual(S.BackfireIntensity, 1.f));
 	TestTrue(TEXT("Unit event consumes whole buffer"), FMath::IsNearlyZero(S.UnburntFuelBuffer));
-	TestTrue(TEXT("Event adds normalized heat spike"), FMath::IsNearlyEqual(S.ExhaustHeat, 0.75f));
+	TestTrue(TEXT("Event adds normalized heat spike"), S.ExhaustHeat > 0.74f);
 	return true;
 }
 
@@ -486,9 +518,9 @@ bool FVehicleEngineLegacyCaptureTest::RunTest(const FString& Parameters)
 			}
 			if (bExhaustOnly)
 			{
-				S.bFuelInjection = S.bSpark = false;
+				S.bFuelInjection = S.bSpark = Name == TEXT("heat_rise");
 				S.RawThrottleInput = 0.f;
-				S.RealThrottle = Name == TEXT("heat_rise") ? 1.f : 0.f;
+				S.RealThrottle = Name.StartsWith(TEXT("heat_")) ? 1.f : 0.f;
 				S.ExhaustHeat = Name == TEXT("heat_cool") ? ReferenceHeat : 0.f;
 				S.UnburntFuelBuffer = Name == TEXT("fuel_decay") ? 1.f : 0.f;
 			}

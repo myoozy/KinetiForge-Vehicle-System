@@ -443,8 +443,8 @@ struct KINETIFORGE_API FVehicleEngineExhaustConfig
 	float FlashPoint = 0.5f;
 
 	/**
-	 * Ignition chance per physics step at backfire intensity 1, once heat and fuel thresholds are met.
-	 * Higher values make pops more frequent. Zero disables ignition. The frequency also depends on the physics step rate.
+	 * Ignition chance over 1/30 second at backfire intensity 1, once heat and fuel thresholds are met.
+	 * The solver adjusts this chance to the elapsed time. Higher values make pops more frequent. Zero disables ignition.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", AdvancedDisplay))
 	float IgnitionProbability = 0.1f;

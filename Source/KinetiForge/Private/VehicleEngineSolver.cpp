@@ -7,6 +7,8 @@
 #include "VehicleTurboV15Solver.h"
 #include "VehicleTurboV2Solver.h"
 
+#include <cmath>
+
 namespace
 {
 	float CalculateV15MaxTorque(const FVehicleEngineParameters& Parameters, const FVehicleEngineTurboConfig& TurboConfig,
@@ -406,102 +408,67 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 	const FVehicleEngineExhaustConfig& ExhaustConfig, FVehicleEngineSimState& State,
 	const float DeltaTime, bool& bShouldTriggerBackfiringCallback)
 {
-	// absolut engine rpm
-	float AbsolutRPM = FMath::Abs(State.EngineRPM);
+	State.BackfireIntensity = 0.f;
+	if (DeltaTime <= 0.f) return;
 
-	// normalized rpm
-	float NormalizedRPM = VehicleDrivetrainMath::DivideOrDefault(AbsolutRPM, Parameters.EngineMaxRPM);
+	const float AbsoluteRPM = FMath::Abs(State.EngineRPM);
+	const float NormalizedRPM = VehicleDrivetrainMath::DivideOrDefault(AbsoluteRPM, FMath::Max(0.f, Parameters.EngineMaxRPM));
+	const float CylinderLoad = NormalizedRPM * FMath::Clamp(State.RealThrottle, 0.f, 1.f);
+	const bool bLegacyAntiLag = State.bIsAntiLagTriggered && !State.TurboV2.bActive;
+	const bool bCylinderCombustion = State.bFuelInjection && State.bSpark && !bLegacyAntiLag;
 
-	// check if engine is slowing down (and not idling)
-	bool bIsDecelerating =
-		State.EffectiveTorque < 0.f
-		&& AbsolutRPM >(Parameters.EngineIdleRPM * 1.5f)
-		&& AbsolutRPM < Parameters.EngineMaxRPM;
-
-	// get the AFR or lambda
-	float TargetLamda = bIsDecelerating ?
-		Parameters.DeceleratingLambda :
-		FMath::GetMappedRangeValueClamped(
-			FVector2f(0.8f, 0.9f),
-			FVector2f(1.f, Parameters.MaxPowerLambda),
-			State.RawThrottleInput
-		);
-
-	// if there is fuel injection, do the backfiring logic
+	float UnburntFuelRate = 0.f;
 	if (State.bFuelInjection)
 	{
-		const bool bLegacyAntiLag = State.bIsAntiLagTriggered && !State.TurboV2.bActive;
-		// approximate fuel flow
-		float BaseFuelFlow = bLegacyAntiLag ?
-			State.TurboSpool * State.TurboSpool : NormalizedRPM * State.RealThrottle;
-
-		// if spark is off, or if anti-lag is on
-		// all the fuel will be sent to the exhaust
-		bool bAllInExhaust = !State.bSpark || bLegacyAntiLag;
-
-		float UnburntFuel = bAllInExhaust ?
-			BaseFuelFlow : BaseFuelFlow * FMath::Max(0.f, 1.f - TargetLamda);
-
-		// accumulate unburnt fuel
-		State.UnburntFuelBuffer += Parameters.UnburntFuelAccumulationRate * UnburntFuel * DeltaTime;
+		const bool bIsDecelerating = State.EffectiveTorque < 0.f
+			&& AbsoluteRPM > Parameters.EngineIdleRPM * 1.5f
+			&& AbsoluteRPM < Parameters.EngineMaxRPM;
+		const float TargetLambda = bIsDecelerating ? Parameters.DeceleratingLambda
+			: FMath::GetMappedRangeValueClamped(FVector2f(0.8f, 0.9f),
+				FVector2f(1.f, Parameters.MaxPowerLambda), State.RawThrottleInput);
+		const float FuelFlow = bLegacyAntiLag ? FMath::Square(State.TurboSpool) : CylinderLoad;
+		const float UnburntFraction = bCylinderCombustion ? FMath::Clamp(1.f - TargetLambda, 0.f, 1.f) : 1.f;
+		UnburntFuelRate = FMath::Max(0.f, Parameters.UnburntFuelAccumulationRate) * FuelFlow * UnburntFraction;
 	}
 
-	// higher lambda or higher rpm causes the unburnt fuel decay faster
-	float UnBurntFuelDecayAmount = ExhaustConfig.ExhaustScavengingStrength * State.UnburntFuelBuffer * TargetLamda * NormalizedRPM;
+	// Turning cylinders can clear residual fuel with the injectors off. RPM is a flow proxy for the effect.
+	const float ScavengingRate = FMath::Max(0.f, ExhaustConfig.ExhaustScavengingStrength) * NormalizedRPM;
+	const float PurgedFraction = -std::expm1(-ScavengingRate * DeltaTime);
+	const float FuelFillTime = ScavengingRate > 0.f ? PurgedFraction / ScavengingRate : DeltaTime;
+	State.UnburntFuelBuffer = FMath::Max(0.f, State.UnburntFuelBuffer) * (1.f - PurgedFraction)
+		+ UnburntFuelRate * FuelFillTime;
 
-	// update unburnt fuel
-	State.UnburntFuelBuffer -= UnBurntFuelDecayAmount * DeltaTime;
-
-	// get target exhaust heat
-	// high rpm & lot of throttle = heat
-	float TargetHeat = NormalizedRPM * State.RealThrottle;
-	if (State.TurboV2.bActive)
-	{
-		// ALS combustion contributes heat on the exhaust side without changing cylinder injection.
-		TargetHeat = FMath::Min(1.f, TargetHeat + State.TurboV2.AntiLagExhaust);
-	}
-
-	// get interp speed
-	float HeatInterpSpeed = TargetHeat > State.ExhaustHeat ?
-		ExhaustConfig.HeatUpRate : ExhaustConfig.CoolDownRate;
-
-	// update exhaust heat
-	State.ExhaustHeat = FMath::FInterpTo(
-		State.ExhaustHeat,
-		TargetHeat,
-		DeltaTime,
-		HeatInterpSpeed
-	);
-
-	State.BackfireIntensity = 0.f;
+	const float CylinderHeat = bCylinderCombustion ? CylinderLoad : 0.f;
+	const float AntiLagHeat = State.TurboV2.bActive ? State.TurboV2.AntiLagExhaust : 0.f;
+	const float TargetHeat = FMath::Clamp(CylinderHeat + AntiLagHeat, 0.f, 1.f);
+	const float HeatRate = TargetHeat > State.ExhaustHeat ? ExhaustConfig.HeatUpRate : ExhaustConfig.CoolDownRate;
+	const float HeatAlpha = HeatRate > 0.f ? -std::expm1(-HeatRate * DeltaTime) : 1.f;
+	State.ExhaustHeat = FMath::Lerp(State.ExhaustHeat, TargetHeat, HeatAlpha);
 
 	if (State.ExhaustHeat > ExhaustConfig.FlashPoint && State.UnburntFuelBuffer > ExhaustConfig.PopFuelThreshold)
 	{
-		float Intensity = FMath::GetMappedRangeValueUnclamped(
-			FVector2D(
-				ExhaustConfig.PopFuelThreshold,
-				ExhaustConfig.FlameFuelThreshold
-			),
-			FVector2D(0.f, 1.f),
-			State.UnburntFuelBuffer
-		);
+		const float FlameFuel = FMath::Max(ExhaustConfig.PopFuelThreshold, ExhaustConfig.FlameFuelThreshold);
+		const float FuelAbovePop = State.UnburntFuelBuffer - ExhaustConfig.PopFuelThreshold;
+		const float BurnFraction = FMath::Clamp(
+			VehicleDrivetrainMath::DivideOrDefault(FuelAbovePop, FlameFuel - ExhaustConfig.PopFuelThreshold, 1.f),
+			0.f, 1.f);
+		const float BurnedFuel = State.UnburntFuelBuffer * BurnFraction;
+		const float Intensity = VehicleDrivetrainMath::DivideOrDefault(BurnedFuel, FlameFuel, BurnFraction);
 
-		Intensity = FMath::Max(0.f, Intensity);
-
-		float Chance = ExhaustConfig.IgnitionProbability * Intensity;
-
-		if (FMath::FRand() < Chance)
+		// Keep the authored chance at the sample project's original physics rate.
+		constexpr float IgnitionReferenceHz = 30.f;
+		const float ReferenceChance = FMath::Clamp(ExhaustConfig.IgnitionProbability * Intensity, 0.f, 1.f);
+		const float Chance = ReferenceChance < 1.f
+			? -std::expm1(std::log1p(-ReferenceChance) * (DeltaTime * IgnitionReferenceHz)) : 1.f;
+		if (Chance > 0.f && FMath::FRand() < Chance)
 		{
 			State.BackfireIntensity = Intensity;
-			State.UnburntFuelBuffer -= State.UnburntFuelBuffer * Intensity;
-			float HeatAdded = ExhaustConfig.BackfireHeatSpike * Intensity;
-			State.ExhaustHeat += HeatAdded;
+			State.UnburntFuelBuffer -= BurnedFuel;
+			State.ExhaustHeat += ExhaustConfig.BackfireHeatSpike * Intensity;
 			bShouldTriggerBackfiringCallback = true;
 		}
 	}
 
-	// clamp the value
-	State.UnburntFuelBuffer = FMath::Max(0.f, State.UnburntFuelBuffer);
 	State.ExhaustHeat = FMath::Clamp(State.ExhaustHeat, 0.f, 1.f);
 }
 
