@@ -75,13 +75,14 @@ namespace VehicleEngineLegacyBench
 		FVehicleEngineLegacyProbe::PinRPM(Engine, ReferenceRPM);
 	}
 
-	static void DynoStep(UVehicleEngineComponent& Engine, float Dt, float Throttle, bool bDisableSpark = false)
+	static void DynoStep(UVehicleEngineComponent& Engine, float Dt, float Throttle, bool bDisableSpark = false,
+		float RPM = ReferenceRPM)
 	{
 		// Ideal speed controller: pin before update and before recording. The
 		// exhaust sees the one-step crank response inside UpdatePhysics, as in production.
-		FVehicleEngineLegacyProbe::PinRPM(Engine, ReferenceRPM);
+		FVehicleEngineLegacyProbe::PinRPM(Engine, RPM);
 		Engine.UpdatePhysics(Dt, Throttle, 0.f, bDisableSpark);
-		FVehicleEngineLegacyProbe::PinRPM(Engine, ReferenceRPM);
+		FVehicleEngineLegacyProbe::PinRPM(Engine, RPM);
 	}
 
 	static void WarmBoost(UVehicleEngineComponent& Engine, float Dt)
@@ -183,6 +184,71 @@ bool FVehicleEngineLegacySemanticsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Threshold event has unit intensity"), FMath::IsNearlyEqual(S.BackfireIntensity, 1.f));
 	TestTrue(TEXT("Unit event consumes whole buffer"), FMath::IsNearlyZero(S.UnburntFuelBuffer));
 	TestTrue(TEXT("Event adds normalized heat spike"), FMath::IsNearlyEqual(S.ExhaustHeat, 0.75f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboV15ResponseTest, "KinetiForge.Engine.TurboV15.Response",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleEngineLegacyBench;
+	TStrongObjectPtr<UVehicleEngineComponent> Engine(NewObject<UVehicleEngineComponent>());
+	Configure(*Engine);
+	auto Turbo = Engine->GetTurboConfig();
+	TestTrue(TEXT("Turbo selection defaults to Legacy"), Turbo.TurboModel == EVehicleTurboModel::Legacy);
+	Turbo.TurboModel = EVehicleTurboModel::V15;
+	Engine->SetTurboConfig(Turbo);
+
+	constexpr float Dt = 1.f / 120.f;
+	const auto Hold = [&](float Time, float Pedal, bool bSparkCut = false, float RPM = ReferenceRPM)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Time / Dt); ++I) DynoStep(*Engine, Dt, Pedal, bSparkCut, RPM);
+	};
+	Hold(5.f, 0.5f);
+	TestTrue(TEXT("Half pedal limits relative shaft speed to the square root of half power"),
+		FMath::IsNearlyEqual(Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f));
+	TestTrue(TEXT("Half pedal has moderate manifold boost"), Engine->GetIntakeManifoldPressure() > 0.4f
+		&& Engine->GetIntakeManifoldPressure() < 0.5f);
+	TestTrue(TEXT("Charge gauge pressure reads upstream of the throttle"),
+		Engine->GetTurboChargePressure() > Engine->GetIntakeManifoldPressure());
+
+	Turbo.V15.PressureCurve = { FVector2D(0.8, 0.5), FVector2D(0.6, 0.25) };
+	Engine->SetTurboConfig(Turbo);
+	Hold(2.f, 0.5f);
+	const float Fraction = FMath::Lerp(0.25f, 0.5f, (FMath::Sqrt(0.5f) - 0.6f) / 0.2f);
+	TestTrue(TEXT("Custom normalized curve interpolates unordered points"),
+		FMath::IsNearlyEqual(Engine->GetTurboChargePressure(), Fraction, 0.001f));
+
+	WarmBoost(*Engine, Dt);
+	TestTrue(TEXT("The normalized curve has an implicit full-speed endpoint"), Engine->GetTurboChargePressure() > 0.99f);
+	float MeasuredPeak = Engine->GetEngineState().EffectiveTorque;
+	for (float RPM : {2500.f, 4200.f, 5000.f, 6000.f})
+	{
+		Hold(5.f, 1.f, false, RPM);
+		MeasuredPeak = FMath::Max(MeasuredPeak, Engine->GetEngineState().EffectiveTorque);
+	}
+	TestNearlyEqual(TEXT("Rated torque agrees with the flat-curve dyno peak"), Engine->GetMaxEngineTorque(), MeasuredPeak, 1.f);
+	WarmBoost(*Engine, Dt);
+
+	Hold(0.15f, 0.f);
+	const float ShortLiftSpool = Engine->GetTurboSpool();
+	TestTrue(TEXT("Lift vents the pipe and shows vacuum without stopping the shaft"),
+		Engine->GetEngineState().bIsTurboBlowingOff && ShortLiftSpool > 0.6f
+		&& Engine->GetTurboChargePressure() < 0.4f && Engine->GetIntakeManifoldPressure() < 0.f);
+	Hold(0.45f, 0.f);
+	TestTrue(TEXT("Longer lift loses more shaft speed"), Engine->GetTurboSpool() < ShortLiftSpool);
+
+	WarmBoost(*Engine, Dt);
+	Hold(0.15f, 1.f, true);
+	TestTrue(TEXT("Spark cut drops shaft drive with the throttle still open"), Engine->GetTurboSpool() < 0.75f
+		&& Engine->GetEngineState().EffectiveTorque < 0.f && !Engine->GetEngineState().bIsTurboBlowingOff);
+
+	Turbo.MaxBoostPressure = 0.f;
+	Engine->SetTurboConfig(Turbo);
+	DynoStep(*Engine, Dt, 1.f);
+	TestTrue(TEXT("Zero boost clears the V1.5 state"), !Engine->GetEngineState().TurboV15.bActive
+		&& Engine->GetTurboSpool() == 0.f && Engine->GetTurboChargePressure() == 0.f);
 	return true;
 }
 

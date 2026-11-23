@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Zhengyi Miao (github.com/myoozy)
 
 #include "VehicleDualVolumeTurboSolver.h"
+#include "VehicleTurboAirflow.h"
 
 #include <tuple>
 
@@ -26,62 +27,16 @@ namespace VehicleDualVolumeTurbo
 {
 namespace
 {
-	constexpr float PascalsPerBar = 100000.f;
-	constexpr float CubicMetresPerLitre = 0.001f;
+	using namespace VehicleTurboAirflow;
 	constexpr float SquareMetresPerCm2 = 0.0001f;
 	constexpr float JoulesPerKilojoule = 1000.f;
-	constexpr float DryAirGasConstant = 287.05f;
-	constexpr float AirGamma = 1.4f;
 	constexpr float AirCv = DryAirGasConstant / (AirGamma - 1.f);
 	constexpr float AirCp = AirCv + DryAirGasConstant;
 	constexpr float CompressionExponent = (AirGamma - 1.f) / AirGamma;
 	constexpr float ReferenceInletPressure = 101325.f;
 	constexpr float ReferenceInletKelvin = 288.15f;
-	constexpr float SecondsPerMinute = 60.f;
-	constexpr float RevolutionsPerIntakeCycle = 2.f;
 	constexpr float MaxSubstepSeconds = 0.001f;
 	constexpr float PressureSearchTolerancePa = 1.f;
-	constexpr float PressureRatioSearchTolerance = PressureSearchTolerancePa / ReferenceInletPressure;
-
-	float CriticalPressureRatio()
-	{
-		static const float Ratio = FMath::Pow(2.f / (AirGamma + 1.f), AirGamma / (AirGamma - 1.f));
-		return Ratio;
-	}
-
-	float NozzleFlow(float FirstPa, float SecondPa, float Area, float Temperature)
-	{
-		const float High = FMath::Max(FirstPa, SecondPa);
-		if (Area <= 0.f || High <= 0.f || FirstPa == SecondPa) return 0.f;
-		const float Ratio = FMath::Max(CriticalPressureRatio(), FMath::Min(FirstPa, SecondPa) / High);
-		const float FlowFactor = FMath::Max(0.f, FMath::Pow(Ratio, 2.f / AirGamma)
-			- FMath::Pow(Ratio, (AirGamma + 1.f) / AirGamma));
-		return FMath::Sign(FirstPa - SecondPa) * Area * High
-			* FMath::Sqrt(2.f * AirGamma * FlowFactor / (DryAirGasConstant * Temperature * (AirGamma - 1.f)));
-	}
-
-	float ManifoldPressureRatio(const FVehicleDualVolumeTurboCalibration& C, float CylinderDemand, float Area)
-	{
-		if (CylinderDemand <= 0.f) return 1.f;
-		if (Area <= 0.f) return 0.f;
-
-		// Both flows scale with pipe pressure, so the balance depends only on RPM and throttle.
-		const float CriticalRatio = CriticalPressureRatio();
-		const float ChokedFlowPerPa = NozzleFlow(1.f, CriticalRatio, Area, C.Setup.AirTemperatureKelvin);
-		const float ChokedRatio = ChokedFlowPerPa / CylinderDemand;
-		if (ChokedRatio <= CriticalRatio) return ChokedRatio;
-
-		float Low = CriticalRatio;
-		float High = 1.f;
-		while (High - Low > PressureRatioSearchTolerance)
-		{
-			const float Middle = (Low + High) * 0.5f;
-			const float ThrottleFlowPerPa = NozzleFlow(1.f, Middle, Area, C.Setup.AirTemperatureKelvin);
-			if (ThrottleFlowPerPa > CylinderDemand * Middle) Low = Middle;
-			else High = Middle;
-		}
-		return (Low + High) * 0.5f;
-	}
 
 	float PressureDrivenFlow(float Difference, float Resistance, float PressurePerFlow)
 	{
@@ -343,7 +298,7 @@ void Advance(FVehicleDualVolumeTurboState& S, float RPM, float DriverThrottle,
 	S.RotorEnergy = FMath::Min(S.RotorEnergy, C.RatedRotorEnergy);
 	const float CylinderDemand = C.CylinderFlowPerRpmPa * RPM;
 	const float Area = FMath::Lerp(C.IdleArea, C.ThrottleArea, DriverThrottle);
-	const float ManifoldRatio = ManifoldPressureRatio(C, CylinderDemand, Area);
+	const float ManifoldRatio = ManifoldPressureRatio(CylinderDemand, Area, C.Setup.AirTemperatureKelvin);
 	const float CylinderFlowPerPipePa = CylinderDemand * ManifoldRatio;
 	const float BlowOffLimit = BlowOffLimitPa(C, ManifoldRatio);
 	S.ManifoldPa = S.PipePa * ManifoldRatio;
@@ -367,7 +322,7 @@ FSteadyPoint SteadyOperatingPoint(const FVehicleDualVolumeTurboCalibration& C, f
 {
 	if (!C.bValid || C.TargetBoost <= 0.f) return {};
 	const float CylinderDemand = C.CylinderFlowPerRpmPa * RPM;
-	const float ManifoldRatio = ManifoldPressureRatio(C, CylinderDemand, C.ThrottleArea);
+	const float ManifoldRatio = ManifoldPressureRatio(CylinderDemand, C.ThrottleArea, C.Setup.AirTemperatureKelvin);
 	// Upper bound from the target and from the rotor's rated head. At equilibrium the turbine
 	// must also cover compressor work and bearing loss with the wastegate fully closed.
 	float Low = 0.f;

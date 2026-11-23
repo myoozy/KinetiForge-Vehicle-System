@@ -156,11 +156,6 @@
     ]);
     addFields(controls["tuning-settings"], tuningFields);
     addFields(controls["prototype-settings"], prototypeFields);
-    controls["drive-demand"].value = params.driveDemand;
-    controls["drive-demand"].addEventListener("change", event => {
-        params.driveDemand = event.target.value;
-        sim.configure(params);
-    });
     for (const [title, open, fields] of groups) {
         const section = document.createElement("details");
         const heading = document.createElement("summary");

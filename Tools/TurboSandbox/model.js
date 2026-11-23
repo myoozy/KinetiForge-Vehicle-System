@@ -38,7 +38,7 @@ const TurboSandbox = (() => {
         load: 260, startFriction: 50, frictionPerRpm: 0.005, pumpingPerRpm: 0.005, revLimiterTime: 0.05,
         target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
-        boostCurve: null, driveDemand: "torque", rotorCoast: 1.2, chargeTime: 0.1, blowOffTime: 0.1, blowOffCrack: 0.22,
+        boostCurve: null, rotorCoast: 1.2, chargeTime: 0.1, blowOffTime: 0.1, blowOffCrack: 0.22,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
         valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
@@ -87,21 +87,17 @@ const TurboSandbox = (() => {
             benchTest.capacityTolerancePa / PA_PER_BAR);
     }
 
-    function advanceCurveTurbo(p, airPath, s, rpm, pedal, firing, idleTorqueFraction) {
+    function advanceCurveTurbo(p, airPath, s, rpm, pedal, firing) {
         const cylinderDemand = airPath.cylinderFlowPerRpmPa * rpm;
         const openArea = airPath.openThrottleArea;
         const area = openArea * pedal;
         const manifoldRatio = manifoldPressureRatio(cylinderDemand, area, p.temperature);
         const fullThrottleRatio = firing && pedal < 1 ?
             manifoldPressureRatio(cylinderDemand, openArea, p.temperature) : manifoldRatio;
-        const relativeAirflow = firing ? manifoldRatio / fullThrottleRatio : 0;
+        const relativeAirflow = manifoldRatio / fullThrottleRatio;
         const airflowSpeed = Math.min(1, rpm / p.fullRpm) * relativeAirflow;
-        // Relative airflow estimates the available torque fraction at ambient inlet pressure.
-        // Keeping this request boost-free avoids driving the shaft harder with its own boost.
-        const torqueFraction = Math.min(relativeAirflow, requestedGrossTorque(idleTorqueFraction, 1, pedal));
-        const drivePowerFraction = p.driveDemand === "pedal" ? pedal : torqueFraction;
-        // Approximate steady shaft losses as proportional to speed squared.
-        const driverSpeedLimit = Math.sqrt(drivePowerFraction);
+        // Assume the allowed drive power scales with pedal and steady shaft losses with speed squared.
+        const driverSpeedLimit = Math.sqrt(pedal);
         const rotorTarget = firing ? Math.min(airflowSpeed, driverSpeedLimit) : 0;
         const rotorTime = rotorTarget > s.rotor ? p.rise : p.rotorCoast;
         s.rotor += (rotorTarget - s.rotor) * responseFraction(rotorTime);
@@ -311,16 +307,12 @@ const TurboSandbox = (() => {
         return s.manifold / c.ambient;
     }
 
-    function requestedGrossTorque(idleAllowance, fullPedal, pedal) {
-        return idleAllowance + (fullPedal - idleAllowance) * pedal;
-    }
-
     function physicalGrossTorque(p, pedal, charge, friction, idleAllowance) {
         const boostTorque = p.naTorque * p.efficiency * Math.max(0, charge - 1);
         const naturallyAspiratedGross = p.naTorque + friction;
         const available = naturallyAspiratedGross * Math.min(charge, 1) + boostTorque;
         const fullPedal = naturallyAspiratedGross + boostTorque;
-        const requested = requestedGrossTorque(idleAllowance, fullPedal, pedal);
+        const requested = idleAllowance + (fullPedal - idleAllowance) * pedal;
         return { available, delivered: Math.min(available, requested) };
     }
 
@@ -477,8 +469,7 @@ const TurboSandbox = (() => {
             // Idle gets enough power to overcome its own friction. Above idle the same
             // power allowance supplies less torque, so it does not drive the engine up the rev range.
             const idleLoss = idleFriction + p.idleRpm * p.pumpingPerRpm * (1 - idleThrottle);
-            const idleAllowanceAt = rpm => idleLoss * p.idleRpm / Math.max(p.idleRpm, rpm);
-            const idleAllowance = idleAllowanceAt(physicalRpm);
+            const idleAllowance = idleLoss * p.idleRpm / Math.max(p.idleRpm, physicalRpm);
             const beforeFlow = physicalGrossTorque(p, pedal, physical.manifold / physicalConfig.ambient,
                 physicalFriction, idleAllowance);
             const combustionFraction = physicalFiring && beforeFlow.available > 0 ?
@@ -494,10 +485,7 @@ const TurboSandbox = (() => {
                 Object.assign(legacy, { rotor: 0, manifold: 0, valve: false });
             }
             if (p.target > 0) {
-                const prototypeRpm = rpmOf(prototype);
-                const fullGross = p.naTorque + p.startFriction + p.frictionPerRpm * prototypeRpm;
-                const idleTorqueFraction = idleAllowanceAt(prototypeRpm) / fullGross;
-                advanceCurveTurbo(p, physicalConfig, prototype, prototypeRpm, pedal, firing(prototype), idleTorqueFraction);
+                advanceCurveTurbo(p, physicalConfig, prototype, rpmOf(prototype), pedal, firing(prototype));
             } else {
                 Object.assign(prototype, { rotor: 0, boost: 0, manifold: 0, valve: false });
             }

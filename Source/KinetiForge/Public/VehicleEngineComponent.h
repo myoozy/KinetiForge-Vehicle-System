@@ -165,7 +165,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboSpool() { return State.TurboSpool; }
 
-	/** Compatibility getter. V2 and Dual Volume return manifold gauge pressure in bar. */
+	/** Compatibility getter. V1.5, V2 and Dual Volume return manifold gauge pressure in bar. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboPressure() { return State.TurboPressure; }
 
@@ -173,7 +173,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetIntakeManifoldPressure()
 	{
-		return State.DualVolumeTurbo.bActive ? State.TurboPressure : FMath::Max(-1.f, State.TurboPressure);
+		return State.DualVolumeTurbo.bActive || State.TurboV15.bActive ? State.TurboPressure : FMath::Max(-1.f, State.TurboPressure);
 	}
 
 	/** Gauge pressure in bar upstream of the throttle. Legacy approximates it with positive boost. */
@@ -181,6 +181,7 @@ public:
 	float GetTurboChargePressure()
 	{
 		if (State.DualVolumeTurbo.bActive) return State.DualVolumeTurbo.ChargeBoost;
+		if (State.TurboV15.bActive) return State.TurboV15.ChargeBoost;
 		return State.TurboV2.bActive ? State.TurboV2.ChargeBoost : FMath::Max(0.f, State.TurboPressure);
 	}
 

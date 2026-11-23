@@ -4,7 +4,46 @@
 #include "VehicleUtilities.h"
 #include "VehicleDrivetrainMath.h"
 #include "VehicleDualVolumeTurboSolver.h"
+#include "VehicleTurboV15Solver.h"
 #include "VehicleTurboV2Solver.h"
+
+namespace
+{
+	float CalculateV15MaxTorque(const FVehicleEngineParameters& Parameters, const FVehicleEngineTurboConfig& TurboConfig,
+		const FVehicleLUT<32>& TorqueLUT)
+	{
+		const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
+		const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
+		const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
+		const bool bEnabled = VehicleTurboV15::IsEnabled(TurboConfig);
+		const auto TorqueAtRPM = [&](float RPM)
+		{
+			const float BaseTorque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
+			if (!bEnabled) return BaseTorque;
+			const float MechanicalLoss = Parameters.StartFriction + RPM * Parameters.FrictionCoefficient;
+			const float Boost = VehicleTurboV15::SteadyManifoldBoost(TurboConfig, IdleRPM, RPM);
+			return (BaseTorque + MechanicalLoss) * VehicleTurboV15::TorqueMultiplier(TurboConfig, Boost) - MechanicalLoss;
+		};
+		float Peak = bEnabled ? TorqueAtRPM(FMath::Clamp(TurboConfig.FullBoostRPM, IdleRPM, MaxRPM)) : 0.f;
+		for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
+		{
+			const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
+			Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
+		}
+		if (bEnabled)
+		{
+			for (const FVector2D& Key : TurboConfig.V15.PressureCurve)
+			{
+				if (Key.X > 0.0 && Key.X < 1.0)
+				{
+					const float RPM = FMath::Clamp(static_cast<float>(Key.X) * TurboConfig.FullBoostRPM, IdleRPM, MaxRPM);
+					Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
+				}
+			}
+		}
+		return FMath::Max(0.f, Peak);
+	}
+}
 
 FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNaturallyAspiratedEngineConfig& Config)
 {
@@ -28,6 +67,10 @@ FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNatu
 float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
 	const FVehicleEngineTurboConfig& TurboConfig)
 {
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
+	{
+		return CalculateV15MaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f));
+	}
 	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
 	{
 		FVehicleDualVolumeTurboCalibration Calibration;
@@ -46,6 +89,10 @@ float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& P
 	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
 	FVehicleTurboV2Calibration& TurboCalibration)
 {
+	if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
+	{
+		return CalculateV15MaxTorque(Parameters, TurboConfig, TorqueLUT);
+	}
 	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
 	{
 		FVehicleDualVolumeTurboCalibration Calibration;
@@ -125,6 +172,11 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 	/********************* Turbo Charging Logic *********************/
 
 	if (TurboConfig.TurboModel != EVehicleTurboModel::DualVolume) State.DualVolumeTurbo.bActive = false;
+	if (TurboConfig.TurboModel != EVehicleTurboModel::V15 && State.TurboV15.bActive)
+	{
+		State.TurboV15 = {};
+		State.bIsTurboBlowingOff = false;
+	}
 	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
 	{
 		State.TurboV2.bActive = false;
@@ -152,6 +204,26 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 			State.TurboPressure = State.TurboSpool = 0.f;
 			State.bIsTurboBlowingOff = false;
 		}
+	}
+	else if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
+	{
+		State.TurboV2.bActive = false;
+		State.bIsAntiLagTriggered = false;
+		auto& Turbo = State.TurboV15;
+		if (VehicleTurboV15::IsEnabled(TurboConfig))
+		{
+			Turbo.bActive = true;
+			VehicleTurboV15::Advance(TurboConfig, Turbo, Parameters.EngineIdleRPM, AbsolutRPM,
+				State.RawThrottleInput, bCombustion, DeltaTime, bShouldTriggerTurboBlowOffCallback);
+			IndicatedTorque *= VehicleTurboV15::TorqueMultiplier(TurboConfig, Turbo.ManifoldBoost);
+		}
+		else
+		{
+			Turbo = {};
+		}
+		State.TurboSpool = Turbo.Rotor;
+		State.TurboPressure = Turbo.ManifoldBoost;
+		State.bIsTurboBlowingOff = Turbo.bVenting;
 	}
 	else if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
 	{
