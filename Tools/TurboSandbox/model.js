@@ -259,7 +259,7 @@ const TurboSandbox = (() => {
         return clamp(((pipe - manifold) / PA_PER_BAR - p.valveCrack) / p.valveTravel, 0, 1);
     }
 
-    function advancePhysical(c, p, s, rpm, pedal, combustion, dt) {
+    function advancePhysical(c, p, s, rpm, pedal, combustionFraction, dt) {
         if (pedal === 0 || p.target === 0) s.gateIntegral = 0;
         const cylinderFlow = c.cylinderFlowPerRpmPa * rpm * s.manifold;
         // Effective pressure across a spring-actuated valve, using the manifold reference port.
@@ -278,9 +278,10 @@ const TurboSandbox = (() => {
         const command = s.gateIntegral + p.gateKp * error;
         const gateClosed = pedal > 0 && p.target > 0 ? clamp(command, 0, 1) : 0;
         const atRatedSpeed = s.energy >= p.rotorEnergy;
-        const gateIntegral = combustion && ((error > 0 && command < 1 && !atRatedSpeed) || (error < 0 && command > 0)) ?
+        const gateIntegral = combustionFraction > 0 && pedal > 0 && p.target > 0 &&
+            ((error > 0 && command < 1 && !atRatedSpeed) || (error < 0 && command > 0)) ?
             p.gateKi * error : 0;
-        const turbinePower = combustion ? cylinderFlow * p.exhaustEnergy * 1000 * gateClosed : 0;
+        const turbinePower = cylinderFlow * p.exhaustEnergy * 1000 * gateClosed * combustionFraction;
         s.pipe = p.target > 0 ? Math.max(0, s.pipe + dt * c.pipePaPerKg * (compressorFlow - valveFlow)) : c.ambient;
         s.manifold = Math.max(0, s.manifold - dt * c.manifoldPaPerKg * cylinderFlow);
         const throttleArea = c.idleArea + (c.openThrottleArea - c.idleArea) * pedal;
@@ -301,6 +302,15 @@ const TurboSandbox = (() => {
         s.boost = (s.pipe - c.ambient) / PA_PER_BAR;
         s.rotor = Math.sqrt(s.energy / p.rotorEnergy);
         return s.manifold / c.ambient;
+    }
+
+    function physicalGrossTorque(p, pedal, charge, friction, idleAllowance) {
+        const boostTorque = p.naTorque * p.efficiency * Math.max(0, charge - 1);
+        const naturallyAspiratedGross = p.naTorque + friction;
+        const available = naturallyAspiratedGross * Math.min(charge, 1) + boostTorque;
+        const fullPedal = naturallyAspiratedGross + boostTorque;
+        const requested = idleAllowance + (fullPedal - idleAllowance) * pedal;
+        return { available, delivered: Math.min(available, requested) };
     }
 
     function bisect(low, high, increasingError, tolerance) {
@@ -358,10 +368,10 @@ const TurboSandbox = (() => {
         const manifold = new Float64Array(ticks);
         const settledFrom = ticks - Math.round(benchTest.steadyWindow / DT);
         let low = Infinity, high = -Infinity;
-        for (let i = 0; i < ticks; i++) advancePhysical(c, p, s, rpm, 0, false, DT);
+        for (let i = 0; i < ticks; i++) advancePhysical(c, p, s, rpm, 0, 0, DT);
         const baseline = Math.max(0, (s.manifold - c.ambient) / PA_PER_BAR);
         for (let i = 0; i < ticks; i++) {
-            advancePhysical(c, p, s, rpm, 1, firing, DT);
+            advancePhysical(c, p, s, rpm, 1, Number(firing), DT);
             const boost = (s.manifold - c.ambient) / PA_PER_BAR;
             manifold[i] = boost;
             if (i >= settledFrom) {
@@ -444,20 +454,27 @@ const TurboSandbox = (() => {
             }
             const firing = engine => pedal > 0 && !engine.sparkCut;
             const v2Firing = firing(v2);
-            const physicalFiring = firing(physical);
+            const physicalFiring = !physical.sparkCut;
             let gain = 0;
             if (p.target > 0) {
                 gain = advanceV2(v2Config, v2, v2Rpm, pedal, v2Firing, DT);
             } else {
                 Object.assign(v2, { boost: 0, rotor: 0, manifold: 0, valve: false, previousPedal: pedal, beforeLift: pedal });
             }
-            const cylinderCharge = advancePhysical(physicalConfig, p, physical, physicalRpm, pedal, physicalFiring, DT);
             const v2Friction = friction(v2Rpm);
             const physicalFriction = friction(physicalRpm);
+            // Idle gets enough power to overcome its own friction. Above idle the same
+            // power allowance supplies less torque, so it does not drive the engine up the rev range.
+            const idleLoss = idleFriction + p.idleRpm * p.pumpingPerRpm * (1 - idleThrottle);
+            const idleAllowance = idleLoss * p.idleRpm / Math.max(p.idleRpm, physicalRpm);
+            const beforeFlow = physicalGrossTorque(p, pedal, physical.manifold / physicalConfig.ambient,
+                physicalFriction, idleAllowance);
+            const combustionFraction = physicalFiring && beforeFlow.available > 0 ?
+                beforeFlow.delivered / beforeFlow.available : 0;
+            const cylinderCharge = advancePhysical(physicalConfig, p, physical, physicalRpm, pedal, combustionFraction, DT);
+            const physicalGross = physicalGrossTorque(p, pedal, cylinderCharge, physicalFriction, idleAllowance);
             v2.torque = (v2Firing ? (p.naTorque + v2Friction) * realThrottle + p.naTorque * p.efficiency * gain : 0) - v2Friction;
-            const physicalGross = (p.naTorque + physicalFriction) * Math.min(cylinderCharge, 1) +
-                p.naTorque * p.efficiency * Math.max(0, cylinderCharge - 1);
-            physical.torque = (physicalFiring ? physicalGross : 0) - physicalFriction;
+            physical.torque = (physicalFiring ? physicalGross.delivered : 0) - physicalFriction;
 
             if (p.target > 0) {
                 advanceLegacy(p, legacy, rpmOf(legacy), pedal, realThrottle);
@@ -479,7 +496,7 @@ const TurboSandbox = (() => {
                 const rpm = rpmOf(engine);
                 engine.loadTorque = mode === "load" ? p.load * square(rpm / p.rpm) : 0;
                 const rpmChange = (engine.torque - engine.loadTorque) * DT / (p.crankInertia * RAD_PER_RPM);
-                // Idle speed floor is a bench simplification, shared by both engines.
+                // Idle speed floor is a bench simplification shared by the models.
                 engine.rpm = fixedRpm ? p.rpm : Math.max(p.idleRpm, rpm + rpmChange);
             }
             ticks++;
