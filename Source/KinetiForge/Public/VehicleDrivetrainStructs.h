@@ -137,11 +137,9 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	float VolumetricEfficiency = 0.9f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
 	float ChargePipeLitres = 4.f;
-	/** Kept for existing Blueprint data. Manifold pressure now follows the balance of throttle and cylinder flow. */
-	UPROPERTY(BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (DeprecatedProperty, DeprecationMessage = "Manifold volume is no longer used to calculate manifold pressure."))
-	float ManifoldLitres = 2.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
-	float ThrottleAreaCm2 = 24.f;
+	/** Diameter of a circular opening with the same effective area as the fully open throttle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01", ForceUnits = "mm"))
+	float ThrottleEquivalentDiameterMm = 55.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "0.01"))
 	float AmbientPressureBar = 1.01325f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Air Path", meta = (ClampMin = "1.0"))
@@ -155,31 +153,32 @@ struct KINETIFORGE_API FVehicleDualVolumeTurboConfig
 	/** Gas volume between the exhaust valves and the turbine/wastegate in litres. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.01"))
 	float ExhaustManifoldLitres = 2.f;
-	/** A smaller exhaust opening can build boost sooner and increases exhaust backpressure. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01", DisplayName = "Turbine Flow Area (cm²)"))
-	float TurbineAreaCm2 = 5.f;
-	/** Effective bypass area in cm² with the wastegate fully open. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0"))
-	float WastegateAreaCm2 = 7.f;
+	/** Diameter of a circular opening with the same effective area as the turbine. A smaller opening raises exhaust backpressure. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.01", ForceUnits = "mm"))
+	float TurbineEquivalentDiameterMm = 25.f;
+	/** Diameter of a circular opening with the same effective area as the fully open wastegate. Zero blocks the bypass. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0", ForceUnits = "mm"))
+	float WastegateEquivalentDiameterMm = 30.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float TurbineEfficiency = 0.70f;
 	/** Approximate engine-out gas temperature in kelvin during combustion. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Exhaust Path", meta = (ClampMin = "1.0"))
 	float FiredExhaustTemperatureKelvin = 1100.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
-	float RatedBearingLossWatts = 12981.5f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0"))
-	float BlowOffAreaCm2 = 3.f;
+	/** Time for shaft speed to fall by 95% from rated speed under bearing loss alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.001", Units = "s", DisplayName = "Rotor Coast Time (95%)"))
+	float RotorCoastTimeSeconds = 1.2f;
+	/** Time to vent 95% of target gauge pressure from the isolated pipe with the valve fully open. Zero disables the valve. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo Hardware", meta = (ClampMin = "0.0", Units = "s", DisplayName = "Blow-Off Vent Time (95%)"))
+	float BlowOffVentTimeSeconds = 0.1f;
 	/** Pressure difference across the throttle at which the blow-off valve starts venting. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (ClampMin = "0.0", DisplayName = "Blow-Off Opening Pressure Difference (bar)"))
 	float BlowOffCrackBar = 0.22f;
-	/** Kept for existing Blueprint data. The valve now regulates pressure up to its flow-area limit. */
-	UPROPERTY(BlueprintReadWrite, AdvancedDisplay, Category = "Turbo Hardware", meta = (DeprecatedProperty, DeprecationMessage = "The blow-off valve now uses opening pressure and flow area."))
-	float BlowOffTravelBar = 0.55f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Wastegate", meta = (ClampMin = "0.0"))
-	float WastegateProportionalGain = 2.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Wastegate", meta = (ClampMin = "0.0"))
-	float WastegateIntegralGain = 7.f;
+	/** Boost shortfall that fully closes the wastegate through proportional control alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wastegate", meta = (ClampMin = "0.001", DisplayName = "Wastegate Full Closure Error (bar)"))
+	float WastegateFullClosureErrorBar = 0.5f;
+	/** Time for the integral contribution to match the proportional contribution at a constant pressure error. Zero disables integration. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wastegate", meta = (ClampMin = "0.0", Units = "s"))
+	float WastegateIntegralTimeSeconds = 0.3f;
 
 	bool operator==(const FVehicleDualVolumeTurboConfig& Other) const;
 };
@@ -398,6 +397,10 @@ struct FVehicleDualVolumeTurboCalibration
 	float RatedHeadPa = 0.f;
 	float CompressorResistance = 0.f;
 	float RatedRotorEnergy = 0.f;
+	float RatedBearingLossWatts = 0.f;
+	float BlowOffArea = 0.f;
+	float WastegateProportionalGain = 0.f;
+	float WastegateIntegralGain = 0.f;
 };
 
 struct FVehicleDualVolumeTurboState

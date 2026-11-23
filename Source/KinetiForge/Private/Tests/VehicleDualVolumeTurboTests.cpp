@@ -8,6 +8,71 @@
 #include "VehicleEngineSolver.h"
 #include "VehicleUtilities.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDualVolumeTurboTuningTest, "KinetiForge.Engine.DualVolume.Tuning",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleDualVolumeTurboTuningTest::RunTest(const FString& Parameters)
+{
+	FVehicleEngineTurboConfig Config;
+	Config.TurboModel = EVehicleTurboModel::DualVolume;
+	Config.MaxBoostPressure = 1.f;
+	constexpr float IdleRPM = 900.f;
+	FVehicleDualVolumeTurboState State;
+	auto& C = State.Calibration;
+	auto& Setup = Config.DualVolume;
+	Setup.BlowOffVentTimeSeconds = 0.1f;
+	Setup.WastegateFullClosureErrorBar = 0.5f;
+	Setup.WastegateIntegralTimeSeconds = 0.25f;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	if (!TestTrue(TEXT("Response settings calibrate"), C.bValid)) return false;
+	const float InitialTurbineArea = C.TurbineArea;
+	const float InitialBearingLoss = C.RatedBearingLossWatts;
+	TestEqual(TEXT("A half-bar error provides full proportional closing"), C.WastegateProportionalGain, 2.f);
+	TestEqual(TEXT("A quarter-second integral time gives four times the proportional gain"), C.WastegateIntegralGain, 8.f);
+	// Reference from integrating the full-open nozzle flow from 1 bar to 0.05 bar gauge.
+	constexpr float ReferenceVentAreaM2 = 0.000151382f;
+	TestTrue(TEXT("Default vent time sizes the valve for 95 percent gauge-pressure decay"),
+		FMath::IsNearlyEqual(C.BlowOffArea, ReferenceVentAreaM2, ReferenceVentAreaM2 * 0.001f));
+
+	Setup.BlowOffVentTimeSeconds *= 2.f;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	TestTrue(TEXT("Doubling the vent time halves the opening area"),
+		FMath::IsNearlyEqual(C.BlowOffArea, ReferenceVentAreaM2 * 0.5f, ReferenceVentAreaM2 * 0.001f));
+	Config.MaxBoostPressure *= 2.f;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	TestTrue(TEXT("The current target boost supplies the initial gauge pressure for vent sizing"),
+		C.BlowOffArea > ReferenceVentAreaM2 * 0.5f);
+	Setup.ChargePipeLitres *= 2.f;
+	const float SmallerPipeArea = C.BlowOffArea;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	TestTrue(TEXT("Doubling the pipe volume doubles the area needed for the same vent time"),
+		FMath::IsNearlyEqual(C.BlowOffArea, SmallerPipeArea * 2.f, SmallerPipeArea * 0.001f));
+
+	Setup.TurbineEquivalentDiameterMm *= 2.f;
+	Setup.RatedRotorEnergyKJ *= 2.f;
+	Setup.WastegateIntegralTimeSeconds = 0.f;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	TestTrue(TEXT("Doubling the equivalent diameter quadruples effective flow area"),
+		FMath::IsNearlyEqual(C.TurbineArea, InitialTurbineArea * 4.f, 1.e-8f));
+	TestEqual(TEXT("Zero integral time disables the integral contribution"), C.WastegateIntegralGain, 0.f);
+	TestTrue(TEXT("Holding coast time constant scales bearing loss with rotor energy"),
+		FMath::IsNearlyEqual(C.RatedBearingLossWatts, InitialBearingLoss * 2.f, 0.2f));
+	bool bValveEvent = false;
+	VehicleDualVolumeTurbo::Advance(State, 0.f, 0.f, false, 0.f, bValveEvent);
+	State.RotorEnergy = C.RatedRotorEnergy;
+	// No cylinder flow or exhaust drive. Pipe pressure starts above the rotor's
+	// available head as it slows, so the compressor draws no power.
+	State.PipePa = C.AmbientPa + C.RatedHeadPa;
+	VehicleDualVolumeTurbo::Advance(State, 0.f, 0.f, false, Setup.RotorCoastTimeSeconds, bValveEvent);
+	TestTrue(TEXT("The shaft has five percent of rated speed after the configured coast time"),
+		FMath::IsNearlyEqual(VehicleDualVolumeTurbo::RatedSpeedFraction(State), 0.05f, 0.001f));
+
+	Setup.BlowOffVentTimeSeconds = 0.f;
+	VehicleDualVolumeTurbo::Calibrate(Config, IdleRPM, C);
+	TestTrue(TEXT("Zero vent time disables the blow-off valve"), C.bValid && C.BlowOffArea == 0.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDualVolumeTurboBenchTest, "KinetiForge.Engine.DualVolume.Bench",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

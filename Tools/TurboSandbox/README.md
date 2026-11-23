@@ -24,16 +24,21 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 | What you see | Setting to try |
 | --- | --- |
 | Boost drops near redline and the shaft is at 100% | Increase **Compressor Flow Capacity (kg/s)**. The reference value is the airflow at maximum shaft speed with equal inlet and outlet pressures. |
-| The turbo struggles to build boost at lower RPM even after holding full throttle | Try a smaller **Turbine Flow Area (cm²)**. This raises exhaust backpressure and can improve turbine drive at lower flow. |
+| The turbo struggles to build boost at lower RPM even after holding full throttle | Try a smaller **Turbine Equivalent Diameter (mm)**. This raises exhaust backpressure and can improve turbine drive at lower flow. |
 | The turbo reaches the desired boost eventually but takes too long to respond | Try lowering **Rotor Energy at Max Speed (kJ)**. Less stored energy also makes the shaft slow down faster during a shift. |
+
+- **Rotor Coast Time (95%)** sets the time for shaft speed to fall from 100% to 5% under bearing drag alone. The solver uses this time and the rated rotor energy to calculate bearing loss.
+- **Blow-Off Vent Time (95%)** sizes the valve from the charge pipe volume and **Boost Target**. The reference starts at target gauge pressure and ends at 5% of that pressure with the valve fully open and the pipe isolated. During a lift the valve follows its opening pressure difference and the pipe still exchanges air with the engine and compressor. Set the time to zero to disable the valve.
+- **Wastegate Full Closure Error** sets the boost shortfall that fully closes the wastegate through proportional control alone. **Wastegate Integral Time** sets how long the integral term takes to match the proportional term at constant error. A zero integral time uses proportional control alone.
+- **Equivalent Diameter** fields under **Advanced** specify the effective throttle, turbine and wastegate openings in millimetres. These are diameters of circular openings with the same area.
 
 Read `GetIntakeManifoldPressure` for engine boost after the throttle, `GetTurboChargePressure` for boost in the pipe before it, and `GetTurboSpool` for shaft speed as a fraction of the maximum. Both pressure getters return gauge bar. A loaded pull shows steady boost capacity, and a short cut or lift followed by full pedal shows how quickly the turbo recovers.
 
 The TCR example uses a compressor flow capacity of 0.55 kg/s and a zero-flow pressure ratio of 3.6 to support its 1.5 bar target at high RPM. These are example settings for the analytic compressor curve. The fixed-RPM solver bench reached the target at 4,000, 5,000, 6,000, 6,500, and 6,900 RPM with time to build boost at each point.
 
-In the C++ model, the intake pipe stores air. Manifold pressure follows the balance between throttle flow and cylinder airflow. Existing Blueprint data can still carry the old manifold volume field. It has no effect on pressure. The exhaust still stores gas and energy, so existing gas and airflow from the moving pistons can drive the turbine briefly during spark or fuel cut. Dual Volume runs without anti-lag. Use the browser sandbox to explore tuning trends. It uses an earlier intake and exhaust approximation, so its fitted settings can give different results in Unreal.
+In the C++ model, the intake pipe stores air. Manifold pressure follows the balance between throttle flow and cylinder airflow. The exhaust stores gas and energy, so existing gas and airflow from the moving pistons can drive the turbine briefly during spark or fuel cut. Dual Volume runs without anti-lag. Use the browser sandbox to explore tuning trends. It uses an earlier intake and exhaust approximation, so its fitted settings can give different results in Unreal.
 
-At idle, the calibrated bypass supplies air with the pedal released. The manifold can show vacuum while the pipe stays near atmospheric pressure. During a lift, the blow-off valve vents toward its opening pressure difference, up to the flow its area can pass. Existing Blueprint data can still carry the old valve travel setting for compatibility.
+At idle, the calibrated bypass supplies air with the pedal released. The manifold can show vacuum while the pipe stays near atmospheric pressure. During a lift, the blow-off valve vents toward its opening pressure difference, up to the flow its area can pass.
 
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 

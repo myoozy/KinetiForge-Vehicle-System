@@ -3,6 +3,7 @@
 #include "VehicleDualVolumeTurboSolver.h"
 #include "VehicleTurboAirflow.h"
 
+#include <cmath>
 #include <tuple>
 
 namespace
@@ -10,11 +11,11 @@ namespace
 	auto SettingsValues(const FVehicleDualVolumeTurboConfig& C)
 	{
 		return std::tie(C.RatedRotorEnergyKJ, C.CompressorFlowKgPerSec,
-			C.DisplacementLitres, C.VolumetricEfficiency, C.ChargePipeLitres, C.ThrottleAreaCm2,
+			C.DisplacementLitres, C.VolumetricEfficiency, C.ChargePipeLitres,
 			C.AmbientPressureBar, C.AirTemperatureKelvin, C.CompressorShutoffRatio, C.CompressorEfficiency,
-			C.ExhaustManifoldLitres, C.TurbineAreaCm2, C.WastegateAreaCm2, C.TurbineEfficiency,
-			C.FiredExhaustTemperatureKelvin, C.RatedBearingLossWatts, C.BlowOffAreaCm2,
-			C.BlowOffCrackBar, C.WastegateProportionalGain, C.WastegateIntegralGain);
+			C.ExhaustManifoldLitres, C.TurbineEfficiency, C.FiredExhaustTemperatureKelvin, C.BlowOffCrackBar,
+			C.ThrottleEquivalentDiameterMm, C.TurbineEquivalentDiameterMm, C.WastegateEquivalentDiameterMm,
+			C.RotorCoastTimeSeconds, C.BlowOffVentTimeSeconds, C.WastegateFullClosureErrorBar, C.WastegateIntegralTimeSeconds);
 	}
 }
 
@@ -28,7 +29,6 @@ namespace VehicleDualVolumeTurbo
 namespace
 {
 	using namespace VehicleTurboAirflow;
-	constexpr float SquareMetresPerCm2 = 0.0001f;
 	constexpr float JoulesPerKilojoule = 1000.f;
 	constexpr float AirCv = DryAirGasConstant / (AirGamma - 1.f);
 	constexpr float AirCp = AirCv + DryAirGasConstant;
@@ -37,6 +37,33 @@ namespace
 	constexpr float ReferenceInletKelvin = 288.15f;
 	constexpr float MaxSubstepSeconds = 0.001f;
 	constexpr float PressureSearchTolerancePa = 1.f;
+	constexpr float FractionRemainingAfter95PercentLoss = 0.05f;
+	constexpr int32 VentSizingIntegrationSteps = 32;
+
+	float BlowOffAreaForVentTime(const FVehicleDualVolumeTurboCalibration& C)
+	{
+		if (C.TargetBoost <= 0.f || C.Setup.BlowOffVentTimeSeconds <= 0.f) return 0.f;
+		const float Temperature = C.Setup.AirTemperatureKelvin;
+		const float InitialGaugePa = C.TargetBoost * PascalsPerBar;
+		// In an isolated pipe, dp/dt = -PipePaPerKg * area * flow per area.
+		// Integrate in sqrt(gauge pressure) to keep the integrand smooth near ambient.
+		const float Start = FMath::Sqrt(FractionRemainingAfter95PercentLoss * InitialGaugePa);
+		const float Step = (FMath::Sqrt(InitialGaugePa) - Start) / VentSizingIntegrationSteps;
+		float Integral = 0.f;
+		for (int32 Index = 0; Index < VentSizingIntegrationSteps; ++Index)
+		{
+			const float RootGauge = Start + (Index + 0.5f) * Step;
+			const float GaugePa = FMath::Square(RootGauge);
+			float FlowPerArea = NozzleFlow(C.AmbientPa + GaugePa, C.AmbientPa, 1.f, Temperature);
+			if (FlowPerArea == 0.f)
+			{
+				// Use the low-pressure-drop limit if absolute pressure rounds to ambient.
+				FlowPerArea = FMath::Sqrt(2.f * C.AmbientPa * GaugePa / (DryAirGasConstant * Temperature));
+			}
+			Integral += 2.f * RootGauge / FlowPerArea;
+		}
+		return Integral * Step / C.PipePaPerKg / C.Setup.BlowOffVentTimeSeconds;
+	}
 
 	float PressureDrivenFlow(float Difference, float Resistance, float PressurePerFlow)
 	{
@@ -54,12 +81,12 @@ namespace
 	float MaxBlowOffFlow(const FVehicleDualVolumeTurboCalibration& C, float PipePa)
 	{
 		return FMath::Max(0.f, NozzleFlow(PipePa, C.AmbientPa,
-			C.Setup.BlowOffAreaCm2 * SquareMetresPerCm2, C.Setup.AirTemperatureKelvin));
+			C.BlowOffArea, C.Setup.AirTemperatureKelvin));
 	}
 
 	float VentPipe(const FVehicleDualVolumeTurboCalibration& C, float PipePa, float LimitPa, float PipePaPerFlow)
 	{
-		if (PipePa <= LimitPa || C.Setup.BlowOffAreaCm2 <= 0.f) return PipePa;
+		if (PipePa <= LimitPa || C.BlowOffArea <= 0.f) return PipePa;
 
 		// The ideal valve vents just enough to reach its opening pressure, up to the flow
 		// supported by its area at the pressure that remains in the pipe.
@@ -143,7 +170,6 @@ namespace
 	void Step(const FVehicleDualVolumeTurboCalibration& C, FVehicleDualVolumeTurboState& S, float ManifoldRatio,
 		float CylinderFlowPerPipePa, float BlowOffLimit, float DriverThrottle, bool bCombustion, float Dt, bool& bValveEvent)
 	{
-		const auto& Setup = C.Setup;
 		const float EnergyFraction = S.RotorEnergy / C.RatedRotorEnergy;
 		const float Head = C.RatedHeadPa * EnergyFraction;
 		const float PipePaPerFlow = Dt * C.PipePaPerKg;
@@ -155,20 +181,25 @@ namespace
 			C.CompressorResistance, PressurePerCompressorFlow);
 		const float ErrorBar = C.TargetBoost * DriverThrottle - (S.ManifoldPa - C.AmbientPa) / PascalsPerBar;
 		if (DriverThrottle <= 0.f) S.WastegateIntegral = 0.f;
-		const float Command = S.WastegateIntegral + Setup.WastegateProportionalGain * ErrorBar;
+		const float Command = S.WastegateIntegral + C.WastegateProportionalGain * ErrorBar;
 		const float GateClosed = DriverThrottle > 0.f ? FMath::Clamp(Command, 0.f, 1.f) : 0.f;
 		if (DriverThrottle > 0.f && bCombustion &&
 			((ErrorBar > 0.f && Command < 1.f && EnergyFraction < 1.f) || (ErrorBar < 0.f && Command > 0.f)))
 		{
-			S.WastegateIntegral = FMath::Clamp(S.WastegateIntegral + Dt * Setup.WastegateIntegralGain * ErrorBar, 0.f, 1.f);
+			S.WastegateIntegral = FMath::Clamp(S.WastegateIntegral + Dt * C.WastegateIntegralGain * ErrorBar, 0.f, 1.f);
 		}
 		S.PipePa = FMath::Max(0.f, UnfedPressure + PressurePerCompressorFlow * CompressorFlow);
 		S.ManifoldPa = S.PipePa * ManifoldRatio;
 		const float CylinderFlow = S.PipePa * CylinderFlowPerPipePa;
 		AdvanceExhaust(C, S, CylinderFlow, GateClosed, bCombustion, Dt);
 		const float CompressorPower = FMath::Max(0.f, CompressorFlow) * CompressorWorkPerKg(C, S.PipePa);
-		S.RotorEnergy = FMath::Clamp(S.RotorEnergy + Dt * (S.TurbinePowerWatts - CompressorPower - Setup.RatedBearingLossWatts * EnergyFraction),
-			0.f, C.RatedRotorEnergy);
+		const float NetPower = S.TurbinePowerWatts - CompressorPower;
+		// Integrate linear bearing loss with the other shaft power fixed during the substep.
+		const double DecayExponent = static_cast<double>(C.RatedBearingLossWatts) / C.RatedRotorEnergy * Dt;
+		const double EnergyLostFraction = -std::expm1(-DecayExponent);
+		const float EnergyChange = static_cast<float>(NetPower * Dt * (EnergyLostFraction / DecayExponent)
+			- S.RotorEnergy * EnergyLostFraction);
+		S.RotorEnergy = FMath::Clamp(S.RotorEnergy + EnergyChange, 0.f, C.RatedRotorEnergy);
 
 		const float VentedPipePa = VentPipe(C, S.PipePa, BlowOffLimit, PipePaPerFlow);
 		const bool bVenting = VentedPipePa < S.PipePa;
@@ -220,7 +251,7 @@ namespace
 
 	float CompressorLoad(const FVehicleDualVolumeTurboCalibration& C, const FFullThrottleAirPath& Path, float EnergyFraction)
 	{
-		return CompressorWorkPerKg(C, Path.PipePa) * Path.CompressorFlow + C.Setup.RatedBearingLossWatts * EnergyFraction;
+		return CompressorWorkPerKg(C, Path.PipePa) * Path.CompressorFlow + C.RatedBearingLossWatts * EnergyFraction;
 	}
 
 	float ShaftEnergyFraction(const FVehicleDualVolumeTurboCalibration& C, const FFullThrottleAirPath& Path)
@@ -246,36 +277,45 @@ const FVehicleDualVolumeTurboCalibration& Calibrate(const FVehicleEngineTurboCon
 	const auto AllFinite = [](auto... Value) { return (FMath::IsFinite(Value) && ...); };
 	if (!std::apply(AllFinite, SettingsValues(S)) || !AllFinite(C.TargetBoost, C.IdleVacuum, IdleRPM)) return C;
 	if (!(S.VolumetricEfficiency > 0.f && S.DisplacementLitres > 0.f && S.ChargePipeLitres > 0.f
-		&& S.AmbientPressureBar > 0.f && S.AirTemperatureKelvin > 0.f && S.ThrottleAreaCm2 > 0.f
+		&& S.AmbientPressureBar > 0.f && S.AirTemperatureKelvin > 0.f
 		&& S.CompressorShutoffRatio > 1.f && S.CompressorEfficiency > 0.f && S.CompressorEfficiency <= 1.f
 		&& S.CompressorFlowKgPerSec > 0.f && S.RatedRotorEnergyKJ > 0.f
-		&& S.ExhaustManifoldLitres > 0.f && S.TurbineAreaCm2 > 0.f && S.WastegateAreaCm2 >= 0.f
+		&& S.ExhaustManifoldLitres > 0.f
 		&& S.FiredExhaustTemperatureKelvin > 0.f && S.TurbineEfficiency >= 0.f && S.TurbineEfficiency <= 1.f
-		&& S.RatedBearingLossWatts >= 0.f && S.BlowOffAreaCm2 >= 0.f
-		&& S.BlowOffCrackBar >= 0.f && S.WastegateProportionalGain >= 0.f && S.WastegateIntegralGain >= 0.f)) return C;
+		&& S.ThrottleEquivalentDiameterMm > 0.f && S.TurbineEquivalentDiameterMm > 0.f && S.WastegateEquivalentDiameterMm >= 0.f
+		&& S.BlowOffCrackBar >= 0.f && S.BlowOffVentTimeSeconds >= 0.f && S.RotorCoastTimeSeconds > 0.f
+		&& S.WastegateFullClosureErrorBar > 0.f && S.WastegateIntegralTimeSeconds >= 0.f)) return C;
 
 	C.AmbientPa = S.AmbientPressureBar * PascalsPerBar;
 	const float Gas = DryAirGasConstant * S.AirTemperatureKelvin;
 	C.CylinderFlowPerRpmPa = S.VolumetricEfficiency * S.DisplacementLitres * CubicMetresPerLitre
 		/ (RevolutionsPerIntakeCycle * SecondsPerMinute * Gas);
-	C.ThrottleArea = S.ThrottleAreaCm2 * SquareMetresPerCm2;
+	C.ThrottleArea = CircularOpeningArea(S.ThrottleEquivalentDiameterMm);
+	C.TurbineArea = CircularOpeningArea(S.TurbineEquivalentDiameterMm);
+	C.WastegateArea = CircularOpeningArea(S.WastegateEquivalentDiameterMm);
 	const float IdleManifold = FMath::Clamp(C.AmbientPa + C.IdleVacuum * PascalsPerBar, 0.f, C.AmbientPa);
 	const float IdleFlow = C.CylinderFlowPerRpmPa * FMath::Max(0.f, IdleRPM) * IdleManifold;
 	const float FlowAtOpenArea = NozzleFlow(C.AmbientPa, IdleManifold, C.ThrottleArea, S.AirTemperatureKelvin);
 	C.IdleArea = FlowAtOpenArea > 0.f ? FMath::Clamp(IdleFlow / FlowAtOpenArea, 0.f, 1.f) * C.ThrottleArea : C.ThrottleArea;
 	C.PipePaPerKg = Gas / (S.ChargePipeLitres * CubicMetresPerLitre);
 	C.ExhaustVolume = S.ExhaustManifoldLitres * CubicMetresPerLitre;
-	C.TurbineArea = S.TurbineAreaCm2 * SquareMetresPerCm2;
-	C.WastegateArea = S.WastegateAreaCm2 * SquareMetresPerCm2;
 	const float TemperatureRatio = ReferenceInletKelvin / S.AirTemperatureKelvin;
 	const float ShutoffHead = C.AmbientPa * (S.CompressorShutoffRatio - 1.f);
 	C.RatedHeadPa = ShutoffHead * TemperatureRatio;
 	const float FlowScale = C.AmbientPa / ReferenceInletPressure * FMath::Sqrt(TemperatureRatio);
 	C.CompressorResistance = ShutoffHead / FMath::Square(S.CompressorFlowKgPerSec * FlowScale);
 	C.RatedRotorEnergy = S.RatedRotorEnergyKJ * JoulesPerKilojoule;
+	// Shaft speed is proportional to the square root of stored energy.
+	C.RatedBearingLossWatts = -2.f * FMath::Loge(FractionRemainingAfter95PercentLoss) * C.RatedRotorEnergy / S.RotorCoastTimeSeconds;
+	C.BlowOffArea = BlowOffAreaForVentTime(C);
+	C.WastegateProportionalGain = 1.f / S.WastegateFullClosureErrorBar;
+	C.WastegateIntegralGain = S.WastegateIntegralTimeSeconds > 0.f
+		? C.WastegateProportionalGain / S.WastegateIntegralTimeSeconds : 0.f;
 	C.bValid = AllFinite(C.AmbientPa, C.CylinderFlowPerRpmPa, C.CompressorResistance, C.PipePaPerKg,
-		C.RatedHeadPa, C.RatedRotorEnergy, C.ExhaustVolume, C.TurbineArea + C.WastegateArea)
-		&& C.ExhaustVolume > 0.f && C.TurbineArea > 0.f && C.RatedRotorEnergy > 0.f && C.RatedHeadPa > 0.f;
+		C.RatedHeadPa, C.RatedRotorEnergy, C.ExhaustVolume, C.ThrottleArea, C.TurbineArea + C.WastegateArea,
+		C.RatedBearingLossWatts, C.BlowOffArea, C.WastegateProportionalGain, C.WastegateIntegralGain)
+		&& C.ThrottleArea > 0.f && C.TurbineArea > 0.f && C.ExhaustVolume > 0.f
+		&& C.RatedRotorEnergy > 0.f && C.RatedBearingLossWatts > 0.f && C.RatedHeadPa > 0.f;
 	return C;
 }
 
