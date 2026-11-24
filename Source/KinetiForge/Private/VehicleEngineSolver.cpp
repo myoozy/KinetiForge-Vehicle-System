@@ -283,6 +283,7 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 		float ManifoldVacuum = 0.f;
 
 		State.bIsAntiLagTriggered = TurboConfig.bEnableAntiLag
+			&& State.OperationMode == EVehicleEngineOperationMode::On && State.bSpark
 			&& TargetSpool < State.TurboSpool
 			&& AbsolutRPM > TurboConfig.AntiLagMinRPM
 			&& State.TurboSpool > MinSpoolForPositiveBoost;
@@ -318,9 +319,6 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 
 			if (State.bIsAntiLagTriggered)
 			{
-				// inject fuel during exhaust stroke
-				State.bFuelInjection = true;
-
 				float ALS_TargetSpool = FMath::Sqrt(TurboConfig.AntiLagTargetPressureRatio);
 				TargetSpool = FMath::Min(State.TurboSpool, ALS_TargetSpool);
 			}
@@ -415,9 +413,10 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 	const float NormalizedRPM = VehicleDrivetrainMath::DivideOrDefault(AbsoluteRPM, FMath::Max(0.f, Parameters.EngineMaxRPM));
 	const float CylinderLoad = NormalizedRPM * FMath::Clamp(State.RealThrottle, 0.f, 1.f);
 	const bool bLegacyAntiLag = State.bIsAntiLagTriggered && !State.TurboV2.bActive;
-	const bool bCylinderCombustion = State.bFuelInjection && State.bSpark && !bLegacyAntiLag;
+	const bool bCylinderCombustion = State.bFuelInjection && State.bSpark;
 
-	float UnburntFuelRate = 0.f;
+	// Legacy ALS contributes directly to the exhaust, independently of cylinder injection.
+	float UnburntFuelFlow = bLegacyAntiLag ? FMath::Square(State.TurboSpool) : 0.f;
 	if (State.bFuelInjection)
 	{
 		const bool bIsDecelerating = State.EffectiveTorque < 0.f
@@ -426,10 +425,10 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 		const float TargetLambda = bIsDecelerating ? Parameters.DeceleratingLambda
 			: FMath::GetMappedRangeValueClamped(FVector2f(0.8f, 0.9f),
 				FVector2f(1.f, Parameters.MaxPowerLambda), State.RawThrottleInput);
-		const float FuelFlow = bLegacyAntiLag ? FMath::Square(State.TurboSpool) : CylinderLoad;
 		const float UnburntFraction = bCylinderCombustion ? FMath::Clamp(1.f - TargetLambda, 0.f, 1.f) : 1.f;
-		UnburntFuelRate = FMath::Max(0.f, Parameters.UnburntFuelAccumulationRate) * FuelFlow * UnburntFraction;
+		UnburntFuelFlow += CylinderLoad * UnburntFraction;
 	}
+	const float UnburntFuelRate = FMath::Max(0.f, Parameters.UnburntFuelAccumulationRate) * UnburntFuelFlow;
 
 	// Turning cylinders can clear residual fuel with the injectors off. RPM is a flow proxy for the effect.
 	const float ScavengingRate = FMath::Max(0.f, ExhaustConfig.ExhaustScavengingStrength) * NormalizedRPM;
@@ -564,14 +563,14 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 		State.RevLimiterTimer = FMath::Min(State.RevLimiterTimer, Parameters.RevLimiterTime * 10.f);
 
 		// if rpm is smaller than max rpm and the timer fullfills the timer limit
-		State.bSpark = !bDisableSpark && !bRevLimit && State.RevLimiterTimer >= Parameters.RevLimiterTime;
+		State.bSpark = !bRevLimit && State.RevLimiterTimer >= Parameters.RevLimiterTime;
 
 		//check if engine is idling
 		if (State.EngineRPM < Parameters.EngineIdleRPM && Parameters.EngineIdleRPM > 0.f)
 		{
 			// if rpm is too low
 			// interp the throttle to 1
-			// and enable spark and fuel injection
+			// and request spark and fuel
 			// to maintain the rpm
 			State.RealThrottle = FMath::FInterpTo(State.RealThrottle, 1.f, DeltaTime,
 				Parameters.IdleThrottleInterpSpeed);
@@ -636,6 +635,8 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 		break;
 	}
 
+	// Apply the external cut after startup and idle have made their requests.
+	State.bSpark = State.bSpark && !bDisableSpark;
 	EngineAcceleration(Parameters, TurboConfig, TorqueLUT, State, DeltaTime, bShouldTriggerTurboBlowOffCallback);
 	UpdateExhaust(Parameters, ExhaustConfig, State, DeltaTime, bShouldTriggerBackfiringCallback);
 }

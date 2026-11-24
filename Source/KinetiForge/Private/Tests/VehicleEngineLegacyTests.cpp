@@ -145,16 +145,38 @@ bool FVehicleEngineLegacySemanticsTest::RunTest(const FString& Parameters)
 	auto Turbo = Engine->GetTurboConfig();
 	Turbo.bEnableAntiLag = true;
 	Engine->SetTurboConfig(Turbo);
+	const float FuelBeforeLift = Engine->GetEngineState().UnburntFuelBuffer;
 	DynoStep(*Engine, Dt, 0.f);
 	TestTrue(TEXT("ALS triggers on lift"), Engine->GetEngineState().bIsAntiLagTriggered);
 	TestTrue(TEXT("ALS prevents BOV"), !Engine->GetEngineState().bIsTurboBlowingOff);
-	TestTrue(TEXT("ALS forces injection"), Engine->GetEngineState().bFuelInjection);
+	TestTrue(TEXT("ALS adds exhaust fuel without reopening the cylinder injectors"),
+		!Engine->GetEngineState().bFuelInjection && Engine->GetEngineState().UnburntFuelBuffer > FuelBeforeLift);
+
+	DynoStep(*Engine, Dt, 0.f, true);
+	TestFalse(TEXT("External spark cut prevents legacy ALS"), Engine->GetEngineState().bIsAntiLagTriggered);
+	WarmBoost(*Engine, Dt);
+	DynoStep(*Engine, Dt, 0.f, false, 6100.f);
+	TestFalse(TEXT("The rev limiter prevents legacy ALS"), Engine->GetEngineState().bIsAntiLagTriggered);
+	WarmBoost(*Engine, Dt);
+	Engine->ShutVehicleEngine();
+	DynoStep(*Engine, Dt, 0.f);
+	TestTrue(TEXT("Coasting during shutdown keeps both legacy ALS and cylinder injection off"),
+		Engine->GetEngineState().OperationMode == EVehicleEngineOperationMode::Shutting
+		&& !Engine->GetEngineState().bIsAntiLagTriggered && !Engine->GetEngineState().bFuelInjection);
 
 	Configure(*Engine);
 	DynoStep(*Engine, Dt, 1.f, true);
 	TestTrue(TEXT("Spark cut retains injection"), Engine->GetEngineState().bFuelInjection);
 	TestTrue(TEXT("Spark cut sends fuel to buffer"), Engine->GetEngineState().UnburntFuelBuffer > 0.f);
 	TestTrue(TEXT("Spark cut still animates spool"), Engine->GetTurboSpool() > 0.f);
+	const float BelowIdleRPM = 800.f;
+	DynoStep(*Engine, Dt, 0.f, true, BelowIdleRPM);
+	TestTrue(TEXT("The idle governor can request fuel without overriding external spark cut"),
+		Engine->GetEngineState().bFuelInjection && !Engine->GetEngineState().bSpark
+		&& Engine->GetEngineState().EffectiveTorque < 0.f);
+	DynoStep(*Engine, Dt, 0.f, false, BelowIdleRPM);
+	TestTrue(TEXT("The idle governor can fire again once the external cut ends"),
+		Engine->GetEngineState().bSpark);
 
 	Configure(*Engine);
 	Turbo = Engine->GetTurboConfig();

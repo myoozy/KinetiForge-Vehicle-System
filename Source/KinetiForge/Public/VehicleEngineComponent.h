@@ -60,7 +60,8 @@ protected:
 	FVehiclePhysicsOwnership PhysicsOwnership;
 
 	bool bShouldTriggerTurboBlowOffCallback = false;
-	bool bShouldTriggerBackfiringCallback = false;
+	float PendingBackfireIntensity = 0.f;
+	float BackfireCallbackIntensity = 0.f;
 	TArray<FOnTurboBlowOffDelegate> TurboBlowOffCallbacks;
 	TArray<FOnBackfiringDelegate> BackfiringCallbacks;
 	FVehicleEngineSimState State;
@@ -186,12 +187,11 @@ public:
 	}
 
 	/**
-	* Intensity < 0: no backfire; 
-	* 0 <= Intensity < 1: backfiring, but only sound, no flame; 
-	* Intensity >= 1: backfiring and flame is visible.
+	* During a backfire callback, returns the strongest event since the previous tick.
+	* Zero means no backfire. Positive values below 1 indicate sound, and 1 or higher indicates visible flame.
 	*/
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
-	float GetBackfireIntensity() { return State.BackfireIntensity; }
+	float GetBackfireIntensity() { return BackfireCallbackIntensity > 0.f ? BackfireCallbackIntensity : State.BackfireIntensity; }
 
 	/*
 	* Actual throttle valve opening

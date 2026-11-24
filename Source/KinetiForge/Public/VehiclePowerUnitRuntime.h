@@ -28,7 +28,7 @@ struct KINETIFORGE_API FVehiclePowerUnitRuntime
 	TArray<float> ForwardGearRatios;
 	TArray<float> ReverseGearRatios;
 	bool bShouldTriggerTurboBlowOffCallback = false;
-	bool bShouldTriggerBackfiringCallback = false;
+	float PendingBackfireIntensity = 0.f;
 
 	/** Call after supplying configuration/LUT, before stepping a new runtime. */
 	bool Initialize();

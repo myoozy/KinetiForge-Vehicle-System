@@ -44,9 +44,11 @@ float FVehiclePowerUnitRuntime::UpdateEngineAndCalculateOutputTorque(
 	// update engine: use the cached clutch torque, as in DriveAssembly.
 	const float CachedClutchTorque = bHasDrivenAxles ? ClutchState.ClutchTorque : 0.f;
 	// sequential transmission disables spark when shifting up
+	bool bBackfireEvent = false;
 	FVehicleEngineSolver::UpdatePhysics(EngineParameters, TurboConfig, ExhaustConfig, TorqueLUT,
 		EngineState, DeltaTime, Throttle, CachedClutchTorque, GearboxState.bShouldCutSpark,
-		bShouldTriggerTurboBlowOffCallback, bShouldTriggerBackfiringCallback);
+		bShouldTriggerTurboBlowOffCallback, bBackfireEvent);
+	if (bBackfireEvent) PendingBackfireIntensity = FMath::Max(PendingBackfireIntensity, EngineState.BackfireIntensity);
 
 	// get gearbox output torque; P2 stays upstream of the selected gear ratio.
 	return FVehicleGearPathSolver::CalculateOutputTorque(CachedClutchTorque + GearboxState.P2MotorTorque,

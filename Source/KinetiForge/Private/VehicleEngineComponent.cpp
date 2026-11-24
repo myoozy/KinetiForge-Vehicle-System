@@ -59,8 +59,10 @@ void UVehicleEngineComponent::EngineAcceleration(const float DeltaTime)
 void UVehicleEngineComponent::UpdateExhaust(const float DeltaTime)
 {
 	if (bPowerUnitBridgeBound.Load()) return;
+	bool bBackfireEvent = false;
 	FVehicleEngineSolver::UpdateExhaust(FVehicleEngineParameters::FromConfig(NAConfig),
-		ExhaustConfig, State, DeltaTime, bShouldTriggerBackfiringCallback);
+		ExhaustConfig, State, DeltaTime, bBackfireEvent);
+	if (bBackfireEvent) PendingBackfireIntensity = FMath::Max(PendingBackfireIntensity, State.BackfireIntensity);
 }
 
 float UVehicleEngineComponent::EstimateThrottleForTorque(float TargetEffectiveTorque)
@@ -105,19 +107,15 @@ void UVehicleEngineComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		}
 	}
 
-	if (bShouldTriggerBackfiringCallback)
+	if (PendingBackfireIntensity > 0.f)
 	{
-		bShouldTriggerBackfiringCallback = false;
-		for (FOnBackfiringDelegate BackfiringCallback : BackfiringCallbacks)
+		const TGuardValue<float> EffectIntensity(BackfireCallbackIntensity, PendingBackfireIntensity);
+		PendingBackfireIntensity = 0.f;
+		BackfiringCallbacks.RemoveAll([](const FOnBackfiringDelegate& Callback) { return !Callback.IsBound(); });
+		const TArray<FOnBackfiringDelegate> Callbacks = BackfiringCallbacks;
+		for (const FOnBackfiringDelegate& BackfiringCallback : Callbacks)
 		{
-			if (BackfiringCallback.IsBound())
-			{
-				BackfiringCallback.Execute();
-			}
-			else
-			{
-				BackfiringCallbacks.Remove(BackfiringCallback);
-			}
+			BackfiringCallback.ExecuteIfBound();
 		}
 	}
 }
@@ -127,9 +125,11 @@ void UVehicleEngineComponent::UpdatePhysics(float InDeltaTime, float InThrottle,
 	TRACE_CPUPROFILER_EVENT_SCOPE(KinetiForgeVehicle_Engine_UpdatePhysics);
 	if (bPowerUnitBridgeBound.Load()) return;
 
+	bool bBackfireEvent = false;
 	FVehicleEngineSolver::UpdatePhysics(FVehicleEngineParameters::FromConfig(NAConfig),
 		TurboConfig, ExhaustConfig, CachedTorqueLUT, State, InDeltaTime, InThrottle, InLoadTorque,
-		bDisableSpark, bShouldTriggerTurboBlowOffCallback, bShouldTriggerBackfiringCallback);
+		bDisableSpark, bShouldTriggerTurboBlowOffCallback, bBackfireEvent);
+	if (bBackfireEvent) PendingBackfireIntensity = FMath::Max(PendingBackfireIntensity, State.BackfireIntensity);
 }
 
 void UVehicleEngineComponent::SetNaturallyAspiratedEngineConfig(const FVehicleNaturallyAspiratedEngineConfig& NewConfig)
@@ -251,7 +251,7 @@ void UVehicleEngineComponent::RefreshPublishedRuntimeState()
 	if (TSharedPtr<FVehiclePowerUnitBridge, ESPMode::ThreadSafe> Bridge = PowerUnitBridge.Pin())
 	{
 		Bridge->ReadEngineResult(State, bShouldTriggerTurboBlowOffCallback,
-			bShouldTriggerBackfiringCallback);
+			PendingBackfireIntensity);
 		// P1 is a commanded input, unlike RPM: keep the current GT value even if the result is older.
 		State.P1MotorTorque = RequestedP1MotorTorque;
 	}

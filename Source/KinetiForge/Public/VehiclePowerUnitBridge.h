@@ -76,6 +76,7 @@ public:
 	void RequestEngineShutdown();
 	void RequestP1MotorTorque(float Torque);
 	void ReadEngineResult(FVehicleEngineSimState& State, bool& bTurboEvent, bool& bBackfireEvent);
+	void ReadEngineResult(FVehicleEngineSimState& State, bool& bTurboEvent, float& BackfireIntensity);
 	void ReadClutchResult(FVehicleClutchSimState& State) const;
 	FVehiclePowerUnitResult ReadResult() const;
 
@@ -113,5 +114,5 @@ private:
 	bool bTransferCaseConfigPending = false;
 	FVehiclePowerUnitResult PublishedResult;
 	bool bPendingTurboEvent = false;
-	bool bPendingBackfireEvent = false;
+	float PendingBackfireIntensity = 0.f;
 };
