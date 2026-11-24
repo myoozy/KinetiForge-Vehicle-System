@@ -14,6 +14,13 @@ const TurboSandbox = (() => {
     const T95 = -Math.log(0.05);
     const DT = 0.001;
     const LEGACY_PRESSURE_RATE = 3 / 0.1;
+    // VehicleDrivetrainStructs.h defaults for the C++ exhaust effects solver.
+    const exhaustConfig = Object.freeze({
+        maxPowerLambda: 0.85, deceleratingLambda: 0.9, fuelAccumulationRate: 2,
+        scavengingStrength: 2, heatUpRate: 0.5, coolDownRate: 0.2, flashPoint: 0.5,
+        ignitionProbability: 0.1, popFuelThreshold: 0.2, flameFuelThreshold: 0.25, backfireHeatSpike: 0.15
+    });
+    const IGNITION_REFERENCE_HZ = 30;
     const benchTest = Object.freeze({
         duration: 8, steadyWindow: 1, pressureTolerance: 0.01,
         riseTolerance: 2 * DT, capacityTolerancePa: 1,
@@ -422,10 +429,45 @@ const TurboSandbox = (() => {
         return measured !== null && Math.abs(measured - seconds) <= benchTest.riseTolerance ? energy : null;
     }
 
-    function create(params = defaults) {
+    function advanceExhaust(s, p, engine, pedal, throttle, random) {
+        const c = exhaustConfig;
+        const normalizedRPM = Math.abs(engine.rpm) / p.redline;
+        const cylinderLoad = normalizedRPM * clamp(throttle, 0, 1);
+        s.injection = pedal > 0;
+        s.spark = !engine.sparkCut;
+        const firing = s.injection && s.spark;
+        const decelerating = engine.torque < 0 && engine.rpm > p.idleRpm * 1.5 && engine.rpm < p.redline;
+        const lambda = decelerating ? c.deceleratingLambda
+            : 1 + (c.maxPowerLambda - 1) * clamp((pedal - 0.8) / (0.9 - 0.8), 0, 1);
+        const unburntFraction = firing ? 1 - lambda : 1;
+        const fuelRate = s.injection ? c.fuelAccumulationRate * cylinderLoad * unburntFraction : 0;
+        const scavengingRate = c.scavengingStrength * normalizedRPM;
+        const purgedFraction = -Math.expm1(-scavengingRate * DT);
+        const fuelFillTime = scavengingRate > 0 ? purgedFraction / scavengingRate : DT;
+        s.fuel = s.fuel * (1 - purgedFraction) + fuelRate * fuelFillTime;
+
+        const targetHeat = firing ? clamp(cylinderLoad, 0, 1) : 0;
+        const heatRate = targetHeat > s.heat ? c.heatUpRate : c.coolDownRate;
+        s.heat += (targetHeat - s.heat) * -Math.expm1(-heatRate * DT);
+        s.intensity = 0;
+        if (s.heat > c.flashPoint && s.fuel > c.popFuelThreshold) {
+            const burnFraction = Math.min(1, (s.fuel - c.popFuelThreshold) / (c.flameFuelThreshold - c.popFuelThreshold));
+            const burnedFuel = s.fuel * burnFraction;
+            const intensity = burnedFuel / c.flameFuelThreshold;
+            const referenceChance = Math.min(1, c.ignitionProbability * intensity);
+            const chance = -Math.expm1(Math.log1p(-referenceChance) * DT * IGNITION_REFERENCE_HZ);
+            if (random() < chance) {
+                s.intensity = intensity;
+                s.fuel -= burnedFuel;
+                s.heat = Math.min(1, s.heat + c.backfireHeatSpike * intensity);
+            }
+        }
+    }
+
+    function create(params = defaults, random = Math.random) {
         let p;
         let legacy, airflowPrototype, v2, physical, v2Config, physicalConfig;
-        let pedalModels, curveTorqueEngines, engines;
+        let pedalModels, curveTorqueEngines, exhaustEngine, engines, exhaust;
         let forcedCut = false;
         let ticks = 0;
 
@@ -442,6 +484,8 @@ const TurboSandbox = (() => {
             forcedCut = false;
             legacy = { rotor: 0, manifold: 0, valve: false, torque: 0 };
             pedalModels = pedalTurboModels.map(model => ({ ...model, state: { rotor: 0, manifold: 0, torque: 0 } }));
+            exhaustEngine = pedalModels.find(model => model.limitBoostByPedal).state;
+            exhaust = { heat: 0, fuel: 0, intensity: 0, injection: false, spark: false };
             airflowPrototype = { rotor: 0, manifold: 0, torque: 0 };
             v2 = v2State(p);
             physical = physicalState(p, physicalConfig.ambient);
@@ -529,11 +573,12 @@ const TurboSandbox = (() => {
                 // Idle speed floor is a bench simplification shared by the models.
                 engine.rpm = fixedRpm ? p.rpm : Math.max(p.idleRpm, rpm + rpmChange);
             }
+            advanceExhaust(exhaust, p, exhaustEngine, pedal, realThrottle, random);
             ticks++;
         }
 
         function sample(pedal) {
-            return { time: ticks * DT, pedal, forcedCut, legacy: { ...legacy },
+            return { time: ticks * DT, pedal, forcedCut, legacy: { ...legacy }, exhaust: { ...exhaust },
                 ...Object.fromEntries(pedalModels.map(({ key, state }) => [key, { ...state }])),
                 airflowPrototype: { ...airflowPrototype }, v2: { ...v2 },
                 physical: { ...physical, manifold: (physical.manifold - physicalConfig.ambient) / PA_PER_BAR } };

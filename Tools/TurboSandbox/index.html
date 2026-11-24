@@ -73,6 +73,25 @@
                 </section>
             </div>
 
+            <div class="sidebar">
+            <section class="panel exhaust" aria-labelledby="exhaust-heading">
+                <header class="exhaust-heading">
+                    <h2 id="exhaust-heading">排气观察</h2>
+                    <span>V1.5 · 按踏板限增压</span>
+                </header>
+                <div class="exhaust-display" id="exhaust-display" data-effect="idle">
+                    <span class="exhaust-symbol" aria-hidden="true"></span>
+                    <div>
+                        <strong id="exhaust-effect">无放炮</strong>
+                        <p id="exhaust-last">试试「断火再点火」</p>
+                    </div>
+                </div>
+                <div class="exhaust-readouts">
+                    <span id="exhaust-combustion">—</span>
+                    <span>热度 <output id="exhaust-heat">0%</output></span>
+                    <span>残油 <output id="exhaust-fuel">0.000</output></span>
+                </div>
+            </section>
             <aside class="panel setup" aria-labelledby="setup-heading">
                 <h2 id="setup-heading">试验设置</h2>
                 <label class="bench-mode" for="bench">发动机模式
@@ -138,6 +157,7 @@
                 </details>
                 <p class="scope-note">各模型共用简化发动机和试验输入，ALS 关闭。</p>
             </aside>
+            </div>
         </div>
     </main>
 </body>

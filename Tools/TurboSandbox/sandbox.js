@@ -11,6 +11,7 @@
     const JOULES_PER_KILOJOULE = 1000;
     const SAMPLE_TICKS = 4;
     const HISTORY_SECONDS = 16;
+    const EXHAUST_FLASH_SECONDS = 0.32;
     const colors = { pipe: "#6ee5ce", manifold: "#87aaff", v2Pipe: "#ffc681", v2Manifold: "#eca8d3",
         legacy: "#c0cad3", pedalBoostLimit: "#f5db80", capRpmFirst: "#be9ef7", capShaftLast: "#83c8f1",
         pedalPrototype: "#8fd4ed", airflowPrototype: "#e9ab98" };
@@ -83,6 +84,7 @@
 
     let history = [];
     let latest;
+    let lastExhaustEvent;
     let pedal = 1;
     let paused = false;
     let replay;
@@ -207,6 +209,7 @@
 
     function resetHistory() {
         latest = sim.sample(pedal);
+        lastExhaustEvent = undefined;
         history = [latest];
         sampleTicks = 0;
         timeDebt = 0;
@@ -245,6 +248,10 @@
         }
         sim.step(pedal, benchMode(), Boolean(replay?.cut && replay.active));
         latest = sim.sample(pedal);
+        const { intensity } = latest.exhaust;
+        if (intensity > 0) {
+            lastExhaustEvent = { time: latest.time, intensity, effect: intensity >= 1 ? "flame" : "pop" };
+        }
         if (++sampleTicks === SAMPLE_TICKS) {
             sampleTicks = 0;
             history.push(latest);
@@ -506,7 +513,22 @@
         context.restore();
     }
 
+    function renderExhaust() {
+        const { heat, fuel, injection, spark } = latest.exhaust;
+        const recent = lastExhaustEvent && latest.time - lastExhaustEvent.time < EXHAUST_FLASH_SECONDS;
+        const labels = { flame: "有明火", pop: "无明火" };
+        controls["exhaust-display"].dataset.effect = recent ? lastExhaustEvent.effect : "idle";
+        controls["exhaust-effect"].textContent = recent ? `放炮 · ${labels[lastExhaustEvent.effect]}` : "无放炮";
+        controls["exhaust-last"].textContent = lastExhaustEvent
+            ? `最近 ${lastExhaustEvent.time.toFixed(3)} s · ${labels[lastExhaustEvent.effect]} · 强度 ${lastExhaustEvent.intensity.toFixed(2)}`
+            : "试试「断火再点火」";
+        controls["exhaust-combustion"].textContent = injection ? (spark ? "正常燃烧" : "断火仍喷油") : "断油";
+        controls["exhaust-heat"].value = `${(100 * heat).toFixed(1)}%`;
+        controls["exhaust-fuel"].value = fuel.toFixed(3);
+    }
+
     function render() {
+        renderExhaust();
         const seconds = +controls.window.value;
         const end = Math.max(seconds, latest.time);
         const start = end - seconds;
