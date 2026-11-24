@@ -14,13 +14,11 @@ const TurboSandbox = (() => {
     const T95 = -Math.log(0.05);
     const DT = 0.001;
     const LEGACY_PRESSURE_RATE = 3 / 0.1;
-    // VehicleDrivetrainStructs.h defaults for the C++ exhaust effects solver.
-    const exhaustConfig = Object.freeze({
-        maxPowerLambda: 0.85, deceleratingLambda: 0.9, fuelAccumulationRate: 2,
-        scavengingStrength: 2, heatUpRate: 0.5, coolDownRate: 0.2, flashPoint: 0.5,
-        ignitionProbability: 0.1, popFuelThreshold: 0.2, flameFuelThreshold: 0.25, backfireHeatSpike: 0.15
-    });
-    const IGNITION_REFERENCE_HZ = 30;
+    // Keep the C++ high-load enrichment band while testing the simpler exhaust settings.
+    const ENRICHMENT_START_PEDAL = 0.8;
+    const FULL_ENRICHMENT_PEDAL = 0.9;
+    // Fuel is measured in units of the amount burned at the visible-flame threshold.
+    const FLAME_INTENSITY = 1;
     const benchTest = Object.freeze({
         duration: 8, steadyWindow: 1, pressureTolerance: 0.01,
         riseTolerance: 2 * DT, capacityTolerancePa: 1,
@@ -51,6 +49,10 @@ const TurboSandbox = (() => {
         rpm: 4200, idleRpm: 900, redline: 7000, naTorque: 250, crankInertia: 0.32,
         load: 260, startFriction: 50, frictionPerRpm: 0.005, pumpingPerRpm: 0.005, revLimiterTime: 0.05,
         useMechanicalIdleThrottle: true,
+        // Convert the current C++ defaults to flame units, seconds, and events per second at unit intensity.
+        exhaustFuelInputRate: 2 / 0.25, exhaustHighLoadUnburntFraction: 0.15, exhaustPopFuelThreshold: 0.2 / 0.25,
+        exhaustScavengingRate: 2, exhaustHeatUpTime: 1 / 0.5, exhaustCoolDownTime: 1 / 0.2,
+        exhaustIgnitionHeat: 0.5, exhaustIgnitionRate: -30 * Math.log1p(-0.1),
         target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
         boostCurve: null, rotorCoast: 1.2, manifoldTime: 0.1,
@@ -430,36 +432,33 @@ const TurboSandbox = (() => {
     }
 
     function advanceExhaust(s, p, engine, pedal, throttle, random) {
-        const c = exhaustConfig;
         const normalizedRPM = Math.abs(engine.rpm) / p.redline;
         const cylinderLoad = normalizedRPM * clamp(throttle, 0, 1);
         s.injection = pedal > 0;
         s.spark = !engine.sparkCut;
         const firing = s.injection && s.spark;
-        const decelerating = engine.torque < 0 && engine.rpm > p.idleRpm * 1.5 && engine.rpm < p.redline;
-        const lambda = decelerating ? c.deceleratingLambda
-            : 1 + (c.maxPowerLambda - 1) * clamp((pedal - 0.8) / (0.9 - 0.8), 0, 1);
-        const unburntFraction = firing ? 1 - lambda : 1;
-        const fuelRate = s.injection ? c.fuelAccumulationRate * cylinderLoad * unburntFraction : 0;
-        const scavengingRate = c.scavengingStrength * normalizedRPM;
+        const enrichment = clamp((pedal - ENRICHMENT_START_PEDAL) /
+            (FULL_ENRICHMENT_PEDAL - ENRICHMENT_START_PEDAL), 0, 1);
+        const unburntFraction = firing ? enrichment * p.exhaustHighLoadUnburntFraction : 1;
+        const fuelRate = s.injection ? p.exhaustFuelInputRate * cylinderLoad * unburntFraction : 0;
+        const scavengingRate = p.exhaustScavengingRate * normalizedRPM;
         const purgedFraction = -Math.expm1(-scavengingRate * DT);
         const fuelFillTime = scavengingRate > 0 ? purgedFraction / scavengingRate : DT;
         s.fuel = s.fuel * (1 - purgedFraction) + fuelRate * fuelFillTime;
 
         const targetHeat = firing ? clamp(cylinderLoad, 0, 1) : 0;
-        const heatRate = targetHeat > s.heat ? c.heatUpRate : c.coolDownRate;
-        s.heat += (targetHeat - s.heat) * -Math.expm1(-heatRate * DT);
+        const heatTime = targetHeat > s.heat ? p.exhaustHeatUpTime : p.exhaustCoolDownTime;
+        const heatAlpha = heatTime > 0 ? -Math.expm1(-DT / heatTime) : 1;
+        s.heat += (targetHeat - s.heat) * heatAlpha;
         s.intensity = 0;
-        if (s.heat > c.flashPoint && s.fuel > c.popFuelThreshold) {
-            const burnFraction = Math.min(1, (s.fuel - c.popFuelThreshold) / (c.flameFuelThreshold - c.popFuelThreshold));
+        if (p.exhaustIgnitionRate > 0 && s.heat > p.exhaustIgnitionHeat && s.fuel > p.exhaustPopFuelThreshold) {
+            const fuelBand = FLAME_INTENSITY - p.exhaustPopFuelThreshold;
+            const burnFraction = fuelBand > 0 ? Math.min(1, (s.fuel - p.exhaustPopFuelThreshold) / fuelBand) : 1;
             const burnedFuel = s.fuel * burnFraction;
-            const intensity = burnedFuel / c.flameFuelThreshold;
-            const referenceChance = Math.min(1, c.ignitionProbability * intensity);
-            const chance = -Math.expm1(Math.log1p(-referenceChance) * DT * IGNITION_REFERENCE_HZ);
+            const chance = -Math.expm1(-p.exhaustIgnitionRate * burnedFuel * DT);
             if (random() < chance) {
-                s.intensity = intensity;
+                s.intensity = burnedFuel;
                 s.fuel -= burnedFuel;
-                s.heat = Math.min(1, s.heat + c.backfireHeatSpike * intensity);
             }
         }
     }
@@ -594,7 +593,7 @@ const TurboSandbox = (() => {
         return { configure, reset, step, sample, warmup };
     }
 
-    return { defaults, presets, DT, benchTest, create, capacityPressure, fitCapacity, fitCompressorPoint, measureRise, fitRise };
+    return { defaults, presets, DT, FLAME_INTENSITY, benchTest, create, capacityPressure, fitCapacity, fitCompressorPoint, measureRise, fitRise };
 })();
 
 if (typeof module !== "undefined") module.exports = TurboSandbox;

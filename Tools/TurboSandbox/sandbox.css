@@ -94,6 +94,7 @@ input[aria-invalid="true"] { border-color: #ff8e7e; }
 }
 .exhaust-readouts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 8px; }
 .exhaust-readouts output { color: #edf3f6; font-variant-numeric: tabular-nums; }
+.exhaust-tuning { margin-top: 12px; padding-bottom: 0; }
 .transport, .scenario { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .transport { font-size: .87rem; }
 .scenario { color: var(--muted); font-size: .81rem; column-gap: 16px; }

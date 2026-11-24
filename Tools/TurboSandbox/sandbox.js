@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-    const { defaults, presets, DT, benchTest, create, capacityPressure, fitCapacity, fitCompressorPoint,
+    const { defaults, presets, DT, FLAME_INTENSITY, benchTest, create, capacityPressure, fitCapacity, fitCompressorPoint,
         measureRise, fitRise } = TurboSandbox;
     const byId = id => document.getElementById(id);
     const controls = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
@@ -39,6 +39,20 @@
     const prototypeFields = [
         ["rotorCoast", "转子滑行 T95 · s", 0.02, 5, 0.01, "无驱动时，转子从当前速度下降 95% 的时间。"],
         ["manifoldTime", "歧管压力响应 T95 · s", 0.02, 5, 0.01, "在压力目标固定时，歧管压力完成 95% 变化所用的时间。"]
+    ];
+    const exhaustFields = [
+        ["exhaustFuelInputRate", "断火供入残油速率 · 1/s", 0, 50, "any",
+            "红线转速、全油门、喷油但断火时，每秒进入排气的残油量。残油量以明火所需的燃烧量为 1。"],
+        ["exhaustHighLoadUnburntFraction", "全油门未燃油比例 · %", 0, 100, "any",
+            "正常点火时，全油门有多少比例的燃油未烧完。沿用 80% 到 90% 踏板之间渐增的富油区间。", 0.01],
+        ["exhaustPopFuelThreshold", "起爆残油门槛", 0, FLAME_INTENSITY, "any",
+            "残油超过门槛才可能放炮。一次烧掉的残油达到 1 就显示明火。"],
+        ["exhaustIgnitionRate", "点燃率 · 1/s", 0, 50, "any",
+            "排气够热且具备单位强度时的点燃率。设为零可关闭放炮。"],
+        ["exhaustScavengingRate", "红线残油清扫率 · 1/s", 0, 20, "any"],
+        ["exhaustIgnitionHeat", "点燃所需热度 · %", 0, 100, "any", undefined, 0.01],
+        ["exhaustHeatUpTime", "升温时间常数 · s", 0, 60, "any"],
+        ["exhaustCoolDownTime", "冷却时间常数 · s", 0, 60, "any"]
     ];
     const groups = [
         ["涡轮高级规格", false, [
@@ -169,6 +183,7 @@
         applyParameter("useMechanicalIdleThrottle", mechanicalIdleThrottle.checked));
     addFields(controls["tuning-settings"], tuningFields);
     addFields(controls["prototype-settings"], prototypeFields);
+    addFields(controls["exhaust-settings"], exhaustFields);
     for (const [title, open, fields] of groups) {
         const section = document.createElement("details");
         const heading = document.createElement("summary");
@@ -250,7 +265,8 @@
         latest = sim.sample(pedal);
         const { intensity } = latest.exhaust;
         if (intensity > 0) {
-            lastExhaustEvent = { time: latest.time, intensity, effect: intensity >= 1 ? "flame" : "pop" };
+            const effect = intensity >= FLAME_INTENSITY ? "flame" : "pop";
+            lastExhaustEvent = { time: latest.time, intensity, effect };
         }
         if (++sampleTicks === SAMPLE_TICKS) {
             sampleTicks = 0;

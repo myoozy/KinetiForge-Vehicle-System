@@ -89,8 +89,12 @@
                 <div class="exhaust-readouts">
                     <span id="exhaust-combustion">—</span>
                     <span>热度 <output id="exhaust-heat">0%</output></span>
-                    <span>残油 <output id="exhaust-fuel">0.000</output></span>
+                    <span title="残油量以明火所需的燃烧量为 1">残油 <output id="exhaust-fuel">0.000</output></span>
                 </div>
+                <details class="exhaust-tuning">
+                    <summary>排气调教</summary>
+                    <div id="exhaust-settings" class="fields"></div>
+                </details>
             </section>
             <aside class="panel setup" aria-labelledby="setup-heading">
                 <h2 id="setup-heading">试验设置</h2>
