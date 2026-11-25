@@ -31,7 +31,9 @@ const TurboSandbox = (() => {
         { key: "prototype", targetAt: (rpmRatio, pedalSpeed) => Math.min(rpmRatio, pedalSpeed) },
         { key: "capRpmFirst", targetAt: capRpmFirstTarget },
         { key: "capShaftLast", targetAt: (rpmRatio, pedalSpeed) => Math.min(1, rpmRatio * pedalSpeed) },
-        { key: "pedalBoostLimit", targetAt: capRpmFirstTarget, limitBoostByPedal: true }
+        { key: "pedalBoostLimit", targetAt: capRpmFirstTarget, limitBoostByPedal: true },
+        { key: "sqrtRpmTarget", targetAt: (rpmRatio, pedalSpeed) => Math.sqrt(clamp(rpmRatio, 0, 1)) * pedalSpeed,
+            limitBoostByPedal: true }
     ];
 
     // Generic components for the bench. These values do not describe specific commercial turbos.
@@ -483,7 +485,7 @@ const TurboSandbox = (() => {
             forcedCut = false;
             legacy = { rotor: 0, manifold: 0, valve: false, torque: 0 };
             pedalModels = pedalTurboModels.map(model => ({ ...model, state: { rotor: 0, manifold: 0, torque: 0 } }));
-            exhaustEngine = pedalModels.find(model => model.limitBoostByPedal).state;
+            exhaustEngine = pedalModels.find(model => model.key === "pedalBoostLimit").state;
             exhaust = { heat: 0, fuel: 0, intensity: 0, injection: false, spark: false };
             airflowPrototype = { rotor: 0, manifold: 0, torque: 0 };
             v2 = v2State(p);

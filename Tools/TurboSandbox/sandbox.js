@@ -14,9 +14,10 @@
     const EXHAUST_FLASH_SECONDS = 0.32;
     const colors = { pipe: "#6ee5ce", manifold: "#87aaff", v2Pipe: "#ffc681", v2Manifold: "#eca8d3",
         legacy: "#c0cad3", pedalBoostLimit: "#f5db80", capRpmFirst: "#be9ef7", capShaftLast: "#83c8f1",
-        pedalPrototype: "#8fd4ed", airflowPrototype: "#e9ab98" };
+        pedalPrototype: "#8fd4ed", airflowPrototype: "#e9ab98", sqrtRpmTarget: "#ff92a5" };
     const prototypeTraces = [
         ["show-pedal-boost-limit", "pedalBoostLimit", "按踏板限增压", colors.pedalBoostLimit, false],
+        ["show-sqrt-rpm-target", "sqrtRpmTarget", "V1.5 平方根轴速目标", colors.sqrtRpmTarget, true],
         ["show-cap-rpm-first", "capRpmFirst", "线性插值", colors.capRpmFirst, true],
         ["show-cap-shaft-last", "capShaftLast", "先乘后限", colors.capShaftLast, true],
         ["show-pedal-prototype", "prototype", "原轴速目标", colors.pedalPrototype, true],
