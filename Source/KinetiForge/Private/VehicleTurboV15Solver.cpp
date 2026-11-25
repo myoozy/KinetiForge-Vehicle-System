@@ -40,7 +40,8 @@ namespace
 
 	float FullPedalRotorTarget(const FVehicleEngineTurboConfig& Config, float RPM)
 	{
-		return FMath::Min(1.f, RPM / Config.FullBoostRPM);
+		// The default square pressure curve then gives boost proportional to RPM at steady full pedal.
+		return FMath::Sqrt(FMath::Clamp(RPM / Config.FullBoostRPM, 0.f, 1.f));
 	}
 
 }

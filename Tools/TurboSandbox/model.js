@@ -31,9 +31,9 @@ const TurboSandbox = (() => {
         { key: "prototype", targetAt: (rpmRatio, pedalSpeed) => Math.min(rpmRatio, pedalSpeed) },
         { key: "capRpmFirst", targetAt: capRpmFirstTarget },
         { key: "capShaftLast", targetAt: (rpmRatio, pedalSpeed) => Math.min(1, rpmRatio * pedalSpeed) },
-        { key: "pedalBoostLimit", targetAt: capRpmFirstTarget, limitBoostByPedal: true },
-        { key: "sqrtRpmTarget", targetAt: (rpmRatio, pedalSpeed) => Math.sqrt(clamp(rpmRatio, 0, 1)) * pedalSpeed,
-            limitBoostByPedal: true }
+        { key: "pedalBoostLimit", targetAt: (rpmRatio, pedalSpeed) => Math.sqrt(clamp(rpmRatio, 0, 1)) * pedalSpeed,
+            limitBoostByPedal: true },
+        { key: "linearRpmTarget", targetAt: capRpmFirstTarget, limitBoostByPedal: true }
     ];
 
     // Generic components for the bench. These values do not describe specific commercial turbos.

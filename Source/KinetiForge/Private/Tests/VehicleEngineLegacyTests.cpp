@@ -276,9 +276,14 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	Hold(0.1f, 1.f, false, TipInRPM);
 	TestTrue(TEXT("Cold tip-in crosses atmospheric pressure"), Engine->GetIntakeManifoldPressure() > 0.f);
 
-	Hold(5.f, 0.01f, false, 1500.f);
+	constexpr float LowRPM = 1500.f;
+	const float LowRPMFraction = LowRPM / Turbo.FullBoostRPM;
+	Hold(5.f, 1.f, false, LowRPM);
+	TestNearlyEqual(TEXT("Below full boost RPM, default steady full-pedal boost is proportional to RPM"),
+		Engine->GetIntakeManifoldPressure(), Turbo.MaxBoostPressure * LowRPMFraction, 0.001f);
+	Hold(5.f, 0.01f, false, LowRPM);
 	TestNearlyEqual(TEXT("At low RPM the pedal speed scales the RPM-based shaft target"),
-		Engine->GetTurboSpool(), 1500.f / Turbo.FullBoostRPM * FMath::Sqrt(0.01f), 0.001f);
+		Engine->GetTurboSpool(), FMath::Sqrt(LowRPMFraction) * FMath::Sqrt(0.01f), 0.001f);
 	Hold(5.f, 0.5f, false, 5500.f);
 	TestNearlyEqual(TEXT("Half pedal still limits shaft speed above the full boost RPM"),
 		Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f);
