@@ -65,7 +65,8 @@
         ["发动机", false, [
             ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5],
             ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "红线切火转速 · RPM", 2500, 9000, 50],
-            ["revLimiterTime", "首次越过红线起最短断火 · s", 0, 1, 0.01],
+            ["revLimiterTime", "红线最短断火 · s", 0, 1, 0.001,
+                "从首次检测到超红线起算。时间到且转速回到红线或以下，才恢复点火。"],
             ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01],
             ["startFriction", "基础摩擦扭矩 · Nm", 0, 150, 1],
             ["frictionPerRpm", "机械摩擦系数 · Nm/RPM", 0, 0.05, 0.001],
@@ -246,7 +247,9 @@
         setPedal(1);
         sim.reset();
         sim.warmup(benchTest.duration, 1, benchMode());
-        replay = { start: Math.round(1 / DT), end: Math.round((1 + boundedInput(controls["lift-duration"], 0.45)) / DT),
+        const duration = cut ? boundedInput(controls["cut-duration"], 0.05) : boundedInput(controls["lift-duration"], 0.45);
+        const start = Math.round(1 / DT);
+        replay = { start, end: start + Math.round(duration / DT),
             pedal: cut ? 1 : boundedInput(controls["lift-pedal"], 0) / 100, cut, active: false };
         resetHistory();
         changePaused(false);
@@ -599,12 +602,14 @@
             }
         }
         const [, liveKey, liveName] = visiblePrototypes[0] ?? prototypeTraces[0];
-        const liveRpm = Math.round(latest[liveKey].rpm);
+        const liveEngine = latest[liveKey];
+        const liveRpm = Math.round(liveEngine.rpm);
         controls["live-rpm"].textContent = benchMode() === "dyno" ? `${liveRpm} RPM` : `${liveName} ${liveRpm} RPM`;
         controls.clock.textContent = `${latest.time.toFixed(3)} s`;
-        const cutting = visiblePrototypes.filter(([, key]) => pedal > 0 && latest[key].sparkCut)
-            .map(([, , name]) => name);
-        controls["engine-unit"].textContent = channel.unit + (cutting.length ? ` · ${cutting.join("、")}断火中` : "");
+        const cutTime = liveEngine.sparkCut ? liveEngine.sparkCutTicks : liveEngine.lastSparkCutTicks;
+        const cutStatus = liveEngine.sparkCut ? (liveEngine.revLimiterActive ? "红线断火" : "试验断火") : "上次断火";
+        controls["engine-unit"].textContent = channel.unit +
+            (cutTime > 0 ? ` · ${liveName} ${cutStatus} ${(cutTime * DT).toFixed(3)} s` : "");
         controls["engine-load-status"].textContent = benchMode() === "load" ?
             `${liveName}的外部负载 ${Math.round(latest[liveKey].loadTorque)} Nm` :
             benchMode() === "free" ? "空挡只模拟发动机自身阻力。" : "试验台保持发动机转速固定。";

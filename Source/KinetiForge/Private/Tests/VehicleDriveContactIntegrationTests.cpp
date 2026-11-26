@@ -371,6 +371,15 @@ namespace
 		bool bSawBOV = false;
 		bool bSawAntiLagOnLift = false;
 		bool bSawAntiLagOnCut = false;
+		int32 RedlineFrame = INDEX_NONE;
+		int32 SteadyFrames = 0;
+		int32 FiringFrames = 0;
+		float EntryManifold = 0.f;
+		float EntrySpool = 0.f;
+		float SteadyManifold = 0.f;
+		float SteadySpool = 0.f;
+		float SteadyClutchTorque = 0.f;
+		float SteadyStartSpeed = 0.f;
 	};
 
 	struct FTurboRoadRun
@@ -382,6 +391,8 @@ namespace
 		int32 Frame = 0;
 		bool bCompareAntiLag = false;
 		bool bTryDualVolume = false;
+		bool bHoldRedline = false;
+		static constexpr int32 RedlineRate = 240;
 
 		static float ChargePressure(const FVehicleEngineSimState& Engine)
 		{
@@ -395,6 +406,61 @@ namespace
 			Owner.World->DestroyWorld(false);
 			GEngine->DestroyWorldContext(Owner.World);
 			Owner.World = nullptr;
+		}
+
+		void SampleRedline(FTurboRoadVehicle& Car)
+		{
+			constexpr int32 FramesPerRoadFrame = RedlineRate / 60;
+			if (Frame == 60 * FramesPerRoadFrame)
+			{
+				Car.Chassis->SetPhysicsLinearVelocity(Car.Chassis->GetForwardVector() * (100.f * Profile.RollingStartMps));
+				Car.Drive->InputThrottle(0.6f, true);
+			}
+			if (Frame >= 72 * FramesPerRoadFrame && Frame < 108 * FramesPerRoadFrame)
+			{
+				Car.Drive->InputClutch(1.f - (Frame - 72.f * FramesPerRoadFrame) / (36.f * FramesPerRoadFrame), true);
+			}
+			if (Frame < 108 * FramesPerRoadFrame) return;
+			if (Frame == 108 * FramesPerRoadFrame)
+			{
+				Car.Drive->InputClutch(0.f, true);
+				Car.Drive->InputThrottle(1.f, true);
+			}
+
+			const auto Result = Car.Bridge->ReadResult();
+			const auto& Engine = Result.EngineState;
+			if (Car.RedlineFrame == INDEX_NONE)
+			{
+				if (Engine.bRevLimiterActive)
+				{
+					Car.RedlineFrame = Frame;
+				}
+				else
+				{
+					Car.EntryManifold = Engine.TurboPressure;
+					Car.EntrySpool = Engine.TurboSpool;
+				}
+				return;
+			}
+			const int32 FramesSinceRedline = Frame - Car.RedlineFrame;
+			const float SpeedMps = Result.Telemetry.AbsoluteWorldLinearVelocity.Size2D();
+			if (FramesSinceRedline == 2 * RedlineRate) Car.SteadyStartSpeed = SpeedMps;
+			if (FramesSinceRedline <= 2 * RedlineRate || FramesSinceRedline > 4 * RedlineRate) return;
+
+			++Car.SteadyFrames;
+			Car.FiringFrames += Engine.bSpark && Engine.bFuelInjection;
+			Car.SteadyManifold += Engine.TurboPressure;
+			Car.SteadySpool += Engine.TurboSpool;
+			Car.SteadyClutchTorque += Result.ClutchState.ClutchTorque;
+			if (FramesSinceRedline == 4 * RedlineRate)
+			{
+				const float Factor = 1.f / Car.SteadyFrames;
+				Test->AddInfo(FString::Printf(TEXT("%s at redline: entry %.3f bar / %.3f shaft; steady %.3f bar / %.3f shaft, "
+					"%.1f%% firing, %.1f Nm mean clutch torque, %.2f -> %.2f m/s"),
+					Engine.TurboV15.bActive ? TEXT("V1.5") : TEXT("Dual Volume"), Car.EntryManifold, Car.EntrySpool,
+					Car.SteadyManifold * Factor, Car.SteadySpool * Factor, 100.f * Car.FiringFrames * Factor,
+					Car.SteadyClutchTorque * Factor, Car.SteadyStartSpeed, SpeedMps));
+			}
 		}
 
 		void Sample(FTurboRoadVehicle& Vehicle, bool bCanLift)
@@ -492,7 +558,7 @@ namespace
 		bool Advance()
 		{
 			constexpr int32 BatchSize = 4;
-			constexpr float DeltaTime = 1.f / 60.f;
+			const float DeltaTime = bHoldRedline ? 1.f / RedlineRate : 1.f / 60.f;
 			for (int32 Index = 0; Index < BatchSize; ++Index)
 			{
 				for (auto& Vehicle : Vehicles) Vehicle.Drive->TickComponent(DeltaTime, LEVELTICK_All, nullptr);
@@ -504,6 +570,11 @@ namespace
 				Physics->EndFrame();
 				for (auto& Vehicle : Vehicles) Vehicle.WheelCoordinator->TickComponent(DeltaTime, LEVELTICK_All, nullptr);
 				++Frame;
+				if (bHoldRedline)
+				{
+					for (auto& Vehicle : Vehicles) SampleRedline(Vehicle);
+					continue;
+				}
 				// The additional vehicle pairs lift together once both have boost, so
 				// the driver input leading into the comparison is the same.
 				bool bCanLift = true;
@@ -521,6 +592,18 @@ namespace
 			// The game-thread gear timer ticks once per engine frame. Let the
 			// latent command yield between batches while Chaos advances at 60 Hz.
 			Owner.World->GetTimerManager().Tick(BatchSize * DeltaTime);
+			if (bHoldRedline)
+			{
+				if (Frame < 15 * RedlineRate &&
+					(Vehicles[0].SteadyFrames < 2 * RedlineRate || Vehicles[1].SteadyFrames < 2 * RedlineRate)) return false;
+				for (const auto& Car : Vehicles)
+				{
+					Test->TestEqual(TEXT("In-gear full throttle supplies two seconds of redline telemetry"), Car.SteadyFrames, 2 * RedlineRate);
+					Test->TestTrue(TEXT("Spark both cuts and returns during the measurement"),
+						Car.FiringFrames > 0 && Car.FiringFrames < Car.SteadyFrames);
+				}
+				return true;
+			}
 			const bool bFinished = Vehicles[0].RecoveryFrame != INDEX_NONE && Vehicles[1].RecoveryFrame != INDEX_NONE
 				&& Frame >= FMath::Max(Vehicles[0].RecoveryFrame, Vehicles[1].RecoveryFrame) + 60;
 			if (Frame < 660 && !bFinished) return false;
@@ -599,15 +682,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRallyRoadTest, "KinetiForge.Engine
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboGT3RoadTest, "KinetiForge.Engine.TurboV2.GT3RoadAB",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRedlineRoadTest, "KinetiForge.Engine.RedlineRoad",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, const FTurboRoadProfile& Profile = {},
-	bool bTryDualVolume = false)
+	bool bTryDualVolume = false, bool bHoldRedline = false)
 {
 	using namespace VehicleDriveContactIntegration;
 	const auto Run = MakeShared<FTurboRoadRun>();
 	Run->Test = &Test;
 	Run->bCompareAntiLag = bCompareAntiLag;
 	Run->bTryDualVolume = bTryDualVolume;
+	Run->bHoldRedline = bHoldRedline;
 	Run->Profile = Profile;
 	UWorld* World = CreateWorld(Test, Run->Owner, true);
 	if (!World) return false;
@@ -667,7 +753,12 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, c
 			Turbo.FullBoostRPM, Turbo.SpoolUpDuration, Turbo.PressureDecayDuration,
 			Turbo.bEnableAntiLag, Turbo.AntiLagMinRPM, Turbo.AntiLagTargetPressureRatio));
 		Turbo.bEnableAntiLag = bCompareAntiLag && Index == 1;
-		if (!bTryDualVolume || Index == 0)
+		if (bHoldRedline)
+		{
+			Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
+			Turbo.TurboModel = Index == 0 ? EVehicleTurboModel::V15 : EVehicleTurboModel::DualVolume;
+		}
+		else if (!bTryDualVolume || Index == 0)
 		{
 			Turbo.TurboModel = bCompareAntiLag || Index == 1 ? EVehicleTurboModel::V2 : EVehicleTurboModel::Legacy;
 		}
@@ -688,6 +779,7 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, c
 }
 
 bool FVehicleTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false); }
+bool FVehicleTurboRedlineRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false, {}, false, true); }
 bool FVehicleDualVolumeTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false, {}, true); }
 bool FVehicleTurboAntiLagRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true); }
 bool FVehicleTurboRallyRoadTest::RunTest(const FString& Parameters)

@@ -497,6 +497,8 @@ const TurboSandbox = (() => {
                 engine.revLimiterTimer = 0;
                 engine.revLimiterActive = false;
                 engine.sparkCut = false;
+                engine.sparkCutTicks = 0;
+                engine.lastSparkCutTicks = 0;
                 engine.loadTorque = 0;
             }
         }
@@ -522,6 +524,12 @@ const TurboSandbox = (() => {
                     engine.revLimiterTimer = Math.min(p.revLimiterTime, engine.revLimiterTimer + DT);
                 }
                 engine.sparkCut = forcedCut || engine.revLimiterActive;
+                if (engine.sparkCut) {
+                    engine.sparkCutTicks++;
+                } else if (engine.sparkCutTicks > 0) {
+                    engine.lastSparkCutTicks = engine.sparkCutTicks;
+                    engine.sparkCutTicks = 0;
+                }
             }
             const firing = engine => pedal > 0 && !engine.sparkCut;
             const v2Firing = firing(v2);
