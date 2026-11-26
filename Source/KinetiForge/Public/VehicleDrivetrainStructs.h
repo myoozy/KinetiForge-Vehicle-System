@@ -69,7 +69,7 @@ struct KINETIFORGE_API FVehicleNaturallyAspiratedEngineConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float IdleThrottleInterpSpeed = 1.f;
 
-	/** Seconds below redline before spark can resume after hitting the limiter. Higher values prolong the spark cut. */
+	/** Minimum spark cut in seconds from the first step above redline. Spark also requires RPM to return to redline or below. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float RevLimiterTime = 0.05f;
 
@@ -509,6 +509,7 @@ struct KINETIFORGE_API FVehicleEngineSimState
 	float BackfireIntensity = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Movement")
 	float RevLimiterTimer = 0.f;
+	bool bRevLimiterActive = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Force")
 	float P1MotorTorque = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")

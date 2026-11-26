@@ -198,8 +198,8 @@ bool FVehicleDualVolumeTurboSparkCutTest::RunTest(const FString& Parameters)
 			-EngineConfig.StartFriction - EngineConfig.FrictionCoefficient * OverRedline - Turbo.PumpingTorque, 0.01f));
 	AddInfo(FString::Printf(TEXT("Held at %.0f RPM without spark: %.1f kW before cut, %.1f kW after 300 ms, %.2f Nm pumping resistance"),
 		OverRedline, ShaftPowerBefore / 1000.f, Turbo.TurbinePowerWatts / 1000.f, Turbo.PumpingTorque));
-	for (int32 I = 0; I <= FMath::CeilToInt(EngineConfig.RevLimiterTime / Dt); ++I) PinAndStep(OverRedline - 100.f);
-	TestTrue(TEXT("Spark resumes when RPM drops and the limiter delay elapses"), Engine.bSpark);
+	PinAndStep(OverRedline - 100.f);
+	TestTrue(TEXT("Spark resumes as soon as RPM drops after a cut longer than the limiter hold"), Engine.bSpark);
 	const float BeforeLiftRPM = Engine.EngineRPM;
 	for (int32 I = 0; I < 150; ++I)
 	{

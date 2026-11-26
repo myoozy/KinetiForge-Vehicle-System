@@ -547,7 +547,7 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 	}
 
 	// true if rpm > max rpm
-	bool bRevLimit = State.EngineRPM > Parameters.EngineMaxRPM;
+	const bool bOverRedline = State.EngineRPM > Parameters.EngineMaxRPM;
 
 	switch (State.OperationMode)
 	{
@@ -556,14 +556,18 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 		// the fuel injection and spark might be disabled in certain conditions
 		State.bFuelInjection = State.RawThrottleInput > SMALL_NUMBER;
 
-		// update revlimit timer
-		State.RevLimiterTimer = bRevLimit ? 0.f : State.RevLimiterTimer + DeltaTime;
-		// avoid overflow
-		// avoid rapid toggling due to RevLimiterTime being too short (not unit conversion)
-		State.RevLimiterTimer = FMath::Min(State.RevLimiterTimer, Parameters.RevLimiterTime * 10.f);
-
-		// if rpm is smaller than max rpm and the timer fullfills the timer limit
-		State.bSpark = !bRevLimit && State.RevLimiterTimer >= Parameters.RevLimiterTime;
+		if (bOverRedline && !State.bRevLimiterActive)
+		{
+			State.RevLimiterTimer = 0.f;
+		}
+		// The timer records completed cut time. Allow for float rounding at the substep boundary.
+		State.bRevLimiterActive = bOverRedline || (State.bRevLimiterActive
+			&& State.RevLimiterTimer + SMALL_NUMBER < Parameters.RevLimiterTime);
+		if (State.bRevLimiterActive)
+		{
+			State.RevLimiterTimer = FMath::Min(State.RevLimiterTimer + DeltaTime, Parameters.RevLimiterTime);
+		}
+		State.bSpark = !State.bRevLimiterActive;
 
 		//check if engine is idling
 		if (State.EngineRPM < Parameters.EngineIdleRPM && Parameters.EngineIdleRPM > 0.f)
@@ -635,8 +639,12 @@ void FVehicleEngineSolver::UpdatePhysics(const FVehicleEngineParameters& Paramet
 		break;
 	}
 
-	// Apply the external cut after startup and idle have made their requests.
-	State.bSpark = State.bSpark && !bDisableSpark;
+	if (State.OperationMode != EVehicleEngineOperationMode::On)
+	{
+		State.bRevLimiterActive = false;
+	}
+	// Apply the cuts after startup and idle have made their requests.
+	State.bSpark = State.bSpark && !bDisableSpark && !State.bRevLimiterActive;
 	EngineAcceleration(Parameters, TurboConfig, TorqueLUT, State, DeltaTime, bShouldTriggerTurboBlowOffCallback);
 	UpdateExhaust(Parameters, ExhaustConfig, State, DeltaTime, bShouldTriggerBackfiringCallback);
 }

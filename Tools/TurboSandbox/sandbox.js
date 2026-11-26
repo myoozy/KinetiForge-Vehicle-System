@@ -65,7 +65,7 @@
         ["发动机", false, [
             ["naTorque", "全油门基础扭矩 · Nm", 20, 800, 5],
             ["idleRpm", "怠速 · RPM", 500, 2000, 25], ["redline", "红线切火转速 · RPM", 2500, 9000, 50],
-            ["revLimiterTime", "回到红线下的切火延迟 · s", 0, 1, 0.01],
+            ["revLimiterTime", "首次越过红线起最短断火 · s", 0, 1, 0.01],
             ["crankInertia", "曲轴等效惯量 · kg·m²", 0.1, 4, 0.01],
             ["startFriction", "基础摩擦扭矩 · Nm", 0, 150, 1],
             ["frictionPerRpm", "机械摩擦系数 · Nm/RPM", 0, 0.05, 0.001],

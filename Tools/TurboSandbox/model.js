@@ -494,7 +494,8 @@ const TurboSandbox = (() => {
             engines = [...curveTorqueEngines, v2, physical];
             for (const engine of engines) {
                 engine.rpm = initialRpm;
-                engine.revLimiterTimer = p.revLimiterTime;
+                engine.revLimiterTimer = 0;
+                engine.revLimiterActive = false;
                 engine.sparkCut = false;
                 engine.loadTorque = 0;
             }
@@ -513,10 +514,14 @@ const TurboSandbox = (() => {
             const friction = (rpm, throttle = realThrottle) =>
                 p.startFriction + rpm * (p.frictionPerRpm + p.pumpingPerRpm * (1 - throttle));
             for (const engine of engines) {
-                // The running C++ engine cuts spark above redline and holds it off after RPM falls back.
                 const overRedline = rpmOf(engine) > p.redline;
-                engine.revLimiterTimer = overRedline ? 0 : Math.min(p.revLimiterTime, engine.revLimiterTimer + DT);
-                engine.sparkCut = forcedCut || overRedline || engine.revLimiterTimer < p.revLimiterTime;
+                if (overRedline && !engine.revLimiterActive) engine.revLimiterTimer = 0;
+                engine.revLimiterActive = overRedline ||
+                    (engine.revLimiterActive && engine.revLimiterTimer + 1e-8 < p.revLimiterTime);
+                if (engine.revLimiterActive) {
+                    engine.revLimiterTimer = Math.min(p.revLimiterTime, engine.revLimiterTimer + DT);
+                }
+                engine.sparkCut = forcedCut || engine.revLimiterActive;
             }
             const firing = engine => pedal > 0 && !engine.sparkCut;
             const v2Firing = firing(v2);
