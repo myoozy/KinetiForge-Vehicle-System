@@ -52,7 +52,8 @@ bool IsEnabled(const FVehicleEngineTurboConfig& Config)
 		&& FMath::IsFinite(Config.FullBoostRPM) && Config.FullBoostRPM > 0.f
 		&& FMath::IsFinite(Config.StaticIntakeRestriction)
 		&& FMath::IsFinite(Config.SpoolUpDuration) && FMath::IsFinite(Config.RotorCoastDuration)
-		&& FMath::IsFinite(Config.PressureBuildDuration);
+		&& FMath::IsFinite(Config.PressureBuildDuration)
+		&& FMath::IsFinite(Config.V15.ExhaustDriveResponseTime);
 }
 
 void Advance(const FVehicleEngineTurboConfig& Config, FVehicleTurboV15State& State, float IdleRPM,
@@ -61,15 +62,21 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleTurboV15State& Sta
 	if (!FMath::IsFinite(DeltaTime) || DeltaTime <= 0.f) return;
 	// Pedal scales available drive power, with steady shaft losses proportional to speed squared.
 	const float PedalSpeed = FMath::Sqrt(Throttle);
-	const float Target = bCombustion ? FullPedalRotorTarget(Config, RPM) * PedalSpeed : 0.f;
+	const float FullDriveTarget = FullPedalRotorTarget(Config, RPM) * PedalSpeed;
+	const float ExhaustDriveTarget = bCombustion ? 1.f : 0.f;
 	const float VacuumScale = IdleRPM > 0.f ? FMath::Min(1.f, RPM / IdleRPM) : 0.f;
 	const float Vacuum = FMath::Clamp(Config.StaticIntakeRestriction, -1.f, 0.f) * VacuumScale * (1.f - Throttle);
 	const int32 Steps = FMath::CeilToInt(DeltaTime / MaxSubstepSeconds);
 	const float Step = DeltaTime / Steps;
-	const float RotorResponse = ResponseFraction(Target > State.Rotor ? Config.SpoolUpDuration : Config.RotorCoastDuration, Step);
+	const float ExhaustDriveResponse = ResponseFraction(Config.V15.ExhaustDriveResponseTime, Step);
+	const float RotorRiseResponse = ResponseFraction(Config.SpoolUpDuration, Step);
+	const float RotorCoastResponse = ResponseFraction(Config.RotorCoastDuration, Step);
 	const float ManifoldResponse = ResponseFraction(FMath::Max(Config.PressureBuildDuration, MaxSubstepSeconds), Step);
 	for (int32 Index = 0; Index < Steps; ++Index)
 	{
+		State.ExhaustDriveFraction = FMath::Lerp(State.ExhaustDriveFraction, ExhaustDriveTarget, ExhaustDriveResponse);
+		const float Target = FullDriveTarget * FMath::Sqrt(State.ExhaustDriveFraction);
+		const float RotorResponse = Target > State.Rotor ? RotorRiseResponse : RotorCoastResponse;
 		State.Rotor = FMath::Lerp(State.Rotor, Target, RotorResponse);
 		// Limit manifold boost after a lift while allowing the actual shaft to coast.
 		const float ManifoldTarget = Vacuum + Config.MaxBoostPressure * PressureFraction(Config, FMath::Min(State.Rotor, PedalSpeed));

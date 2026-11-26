@@ -114,6 +114,10 @@ struct KINETIFORGE_API FVehicleTurboV15Config
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "V1.5 Turbo")
 	FRuntimeFloatCurve PressureCurve;
 
+	/** Seconds for exhaust drive to change by 95% after combustion starts or stops. Zero makes drive follow combustion immediately. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "V1.5 Turbo", meta = (ClampMin = "0.0", UIMax = "0.25", Units = "s"))
+	float ExhaustDriveResponseTime = 0.05f;
+
 	/** Prepare authored curves on the game thread before passing settings to the solver. */
 	void BakePressureCurve();
 	TOptional<FVehicleLUT<32>> BakedPressureCurve;
@@ -335,6 +339,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 
 struct FVehicleTurboV15State
 {
+	float ExhaustDriveFraction = 0.f;
 	float Rotor = 0.f;
 	float ManifoldBoost = 0.f;
 	float CompressorBoost = 0.f; // Outlet pressure estimate from current shaft speed, in gauge bar.

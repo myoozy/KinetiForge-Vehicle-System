@@ -57,7 +57,7 @@ const TurboSandbox = (() => {
         exhaustIgnitionHeat: 0.5, exhaustIgnitionRate: -30 * Math.log1p(-0.1),
         target: 1, vacuum: -0.2, startRpm: 1200, fullRpm: 3500,
         rise: 0.5, fill: 0.1, vent: 0.2, coast: 1.2, efficiency: 0.7, reserve: 50,
-        boostCurve: null, rotorCoast: 1.2, manifoldTime: 0.1,
+        boostCurve: null, rotorCoast: 1.2, manifoldTime: 0.1, exhaustDriveTime: 0.05,
         ambient: 1.01325, temperature: 298, displacement: 2, ve: 0.9, pipeVolume: 4,
         manifoldVolume: 2, throttleArea: 24, valveArea: 3, valveCrack: 0.22,
         valveTravel: 0.55, gateKp: 2, gateKi: 7, ...presets.balanced
@@ -106,7 +106,12 @@ const TurboSandbox = (() => {
         const { state: s, targetAt, limitBoostByPedal } = model;
         // Pedal scales available drive power, with steady shaft losses proportional to speed squared.
         const pedalSpeed = Math.sqrt(pedal);
-        const rotorTarget = firing ? targetAt(rpm / p.fullRpm, pedalSpeed) : 0;
+        let drive = Number(firing);
+        if (limitBoostByPedal) {
+            s.exhaustDrive += (drive - s.exhaustDrive) * responseFraction(p.exhaustDriveTime);
+            drive = s.exhaustDrive;
+        }
+        const rotorTarget = targetAt(rpm / p.fullRpm, pedalSpeed) * Math.sqrt(drive);
         advanceCurveRotor(p, s, rotorTarget);
         // Limit the shaft speed used for manifold boost during a lift while the actual shaft coasts.
         const boost = limitBoostByPedal
@@ -484,7 +489,7 @@ const TurboSandbox = (() => {
             ticks = 0;
             forcedCut = false;
             legacy = { rotor: 0, manifold: 0, valve: false, torque: 0 };
-            pedalModels = pedalTurboModels.map(model => ({ ...model, state: { rotor: 0, manifold: 0, torque: 0 } }));
+            pedalModels = pedalTurboModels.map(model => ({ ...model, state: { rotor: 0, manifold: 0, torque: 0, exhaustDrive: 0 } }));
             exhaustEngine = pedalModels.find(model => model.key === "pedalBoostLimit").state;
             exhaust = { heat: 0, fuel: 0, intensity: 0, injection: false, spark: false };
             airflowPrototype = { rotor: 0, manifold: 0, torque: 0 };
@@ -565,7 +570,7 @@ const TurboSandbox = (() => {
                 if (p.target > 0) {
                     advancePedalTurbo(p, model, rpmOf(state), pedal, firing(state));
                 } else {
-                    Object.assign(state, { rotor: 0, manifold: 0 });
+                    Object.assign(state, { rotor: 0, manifold: 0, exhaustDrive: 0 });
                 }
             }
             if (p.target > 0) {

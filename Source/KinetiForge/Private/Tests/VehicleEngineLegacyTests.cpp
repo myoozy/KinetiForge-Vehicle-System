@@ -297,6 +297,40 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("Sustained half lift decays 95 percent toward the 0.4 bar target in 100 ms"),
 		Engine->GetIntakeManifoldPressure(), 0.43f, 0.001f);
 
+	for (const int32 Rate : {120, 240})
+	{
+		const float CutStep = 1.f / Rate;
+		const int32 CutSteps = Rate / 20;
+		const auto MeasureCut = [&](FVehicleEngineTurboConfig Setup)
+		{
+			Engine->SetTurboConfig(Setup);
+			for (int32 Index = 0; Index < 5 * Rate; ++Index) DynoStep(*Engine, CutStep, 1.f, false, TipInRPM);
+			const float StartPressure = Engine->GetIntakeManifoldPressure();
+			const float StartShaft = Engine->GetTurboSpool();
+			for (int32 Index = 0; Index < CutSteps; ++Index) DynoStep(*Engine, CutStep, 1.f, true, TipInRPM);
+			return FVector2f(Engine->GetIntakeManifoldPressure() / StartPressure, Engine->GetTurboSpool() / StartShaft);
+		};
+		auto Reference = Turbo;
+		Reference.TurboModel = EVehicleTurboModel::DualVolume;
+		const FVector2f DualRetention = MeasureCut(Reference);
+		Reference = Turbo;
+		Reference.V15.ExhaustDriveResponseTime = 0.f;
+		const FVector2f ImmediateRetention = MeasureCut(Reference);
+		const FVector2f FilteredRetention = MeasureCut(Turbo);
+		TestTrue(TEXT("Exhaust response retains more shaft speed and manifold pressure during a short cut"),
+			FilteredRetention.X > ImmediateRetention.X && FilteredRetention.Y > ImmediateRetention.Y);
+		const float ExpectedDrive = FMath::Pow(0.05f, 0.05f / Turbo.V15.ExhaustDriveResponseTime);
+		TestNearlyEqual(TEXT("Exhaust drive decays by the configured T95 response"),
+			Engine->GetEngineState().TurboV15.ExhaustDriveFraction, ExpectedDrive, 0.001f);
+		TestTrue(TEXT("Residual exhaust drive does not produce combustion torque during the cut"),
+			!Engine->GetEngineState().bSpark && Engine->GetEngineState().EffectiveTorque < 0.f);
+		AddInfo(FString::Printf(TEXT("50 ms cut at %.0f RPM, %d Hz, retained MAP / shaft: Dual Volume %.1f%% / %.1f%%, "
+			"V1.5 immediate %.1f%% / %.1f%%, V1.5 T95 %.0f ms %.1f%% / %.1f%%"),
+			TipInRPM, Rate, DualRetention.X * 100.f, DualRetention.Y * 100.f, ImmediateRetention.X * 100.f,
+			ImmediateRetention.Y * 100.f, Turbo.V15.ExhaustDriveResponseTime * 1000.f,
+			FilteredRetention.X * 100.f, FilteredRetention.Y * 100.f));
+	}
+
 	TStrongObjectPtr<UCurveFloat> AssetCurve(NewObject<UCurveFloat>());
 	AssetCurve->FloatCurve.AddKey(0.8f, 0.5f);
 	AssetCurve->FloatCurve.AddKey(0.6f, 0.25f);
@@ -345,7 +379,7 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 
 	WarmBoost(*Engine, Dt);
 	Hold(0.15f, 1.f, true);
-	TestTrue(TEXT("Spark cut drops shaft drive with the throttle still open"), Engine->GetTurboSpool() < 0.75f
+	TestTrue(TEXT("Prolonged spark cut drops shaft drive with the throttle still open"), Engine->GetTurboSpool() < 0.8f
 		&& Engine->GetEngineState().EffectiveTorque < 0.f && !Engine->GetEngineState().bIsTurboBlowingOff);
 
 	WarmBoost(*Engine, Dt);
@@ -358,7 +392,7 @@ bool FVehicleTurboV15ResponseTest::RunTest(const FString& Parameters)
 	Engine->ShutVehicleEngine();
 	Hold(0.15f, 1.f);
 	TestTrue(TEXT("Shutdown with the crank still turning lets the shaft coast without combustion drive"),
-		!Engine->GetEngineState().bFuelInjection && Engine->GetTurboSpool() > 0.6f && Engine->GetTurboSpool() < 0.75f);
+		!Engine->GetEngineState().bFuelInjection && Engine->GetTurboSpool() > 0.6f && Engine->GetTurboSpool() < 0.8f);
 	Hold(5.f, 1.f, false, 0.f);
 	TestTrue(TEXT("At rest, residual outlet and manifold pressures decay even with the pedal held"),
 		Engine->GetEngineState().OperationMode == EVehicleEngineOperationMode::Off
