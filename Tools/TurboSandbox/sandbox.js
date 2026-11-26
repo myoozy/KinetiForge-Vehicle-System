@@ -106,6 +106,7 @@
     let pedal = 1;
     let paused = false;
     let replay;
+    let shaftReplay;
     let restorePedal;
     let hover;
     let previousFrame;
@@ -157,7 +158,9 @@
         sim.configure(params);
         updateBench();
         controls["map-feedback"].textContent = "";
-        if (replayKeys.has(key)) startReplay();
+        if (shaftReplay !== undefined && (replayKeys.has(key) || key === "rpm" || key === "redline")) {
+            startShaftReplay(shaftReplay);
+        } else if (replayKeys.has(key)) startReplay();
         else needsDraw = true;
     }
 
@@ -243,18 +246,34 @@
         return bounded;
     }
 
-    function startReplay(cut = false) {
+    function startReplay(cut = false, compareShaft = false) {
+        shaftReplay = compareShaft ? cut : undefined;
         restorePedal = undefined;
         controls.lift.classList.remove("held");
         setPedal(1);
         sim.reset();
         sim.warmup(benchTest.duration, 1, benchMode());
-        const duration = cut ? boundedInput(controls["cut-duration"], 0.05) : boundedInput(controls["lift-duration"], 0.45);
+        const duration = cut || compareShaft ? boundedInput(controls["cut-duration"], 0.05)
+            : boundedInput(controls["lift-duration"], 0.45);
+        const replayPedal = cut ? 1 : compareShaft ? 0 : boundedInput(controls["lift-pedal"], 0) / 100;
         const start = Math.round(1 / DT);
-        replay = { start, end: start + Math.round(duration / DT),
-            pedal: cut ? 1 : boundedInput(controls["lift-pedal"], 0) / 100, cut, active: false };
+        replay = { start, end: start + Math.round(duration / DT), pedal: replayPedal, cut, active: false };
         resetHistory();
         changePaused(false);
+    }
+
+    function startShaftReplay(cut) {
+        controls.bench.value = "dyno";
+        controls.channel.value = "rotor";
+        controls.window.value = "2";
+        controls["show-pedal-boost-limit"].checked = true;
+        controls["show-rotor-target"].checked = true;
+        if (params.rpm > params.redline) {
+            params.rpm = params.redline;
+            parameterInputs.get("rpm")(params.rpm);
+            sim.configure(params);
+        }
+        startReplay(cut, true);
     }
 
     function step() {
@@ -317,6 +336,8 @@
     controls.lift.addEventListener("blur", endLift);
     window.addEventListener("blur", endLift);
     controls.replay.addEventListener("click", () => startReplay());
+    controls["shaft-coast-replay"].addEventListener("click", () => startShaftReplay(false));
+    controls["shaft-cut-replay"].addEventListener("click", () => startShaftReplay(true));
     controls["cut-replay"].addEventListener("click", () => {
         controls.channel.value = "torque";
         startReplay(true);
@@ -347,6 +368,7 @@
         startReplay();
     });
     controls["rev-run"].addEventListener("click", () => {
+        shaftReplay = undefined;
         endReplay();
         endLift();
         controls.bench.value = "free";
@@ -405,6 +427,7 @@
     controls.pause.addEventListener("click", () => changePaused(!paused));
     controls.step.addEventListener("click", step);
     controls.reset.addEventListener("click", () => {
+        shaftReplay = undefined;
         endReplay();
         endLift();
         setPedal(0);
@@ -412,11 +435,12 @@
         resetHistory();
     });
     controls.bench.addEventListener("change", () => {
+        shaftReplay = undefined;
         endReplay();
         sim.reset(benchMode() === "free" ? params.idleRpm : params.rpm);
         resetHistory();
     });
-    for (const id of [...prototypeTraces.map(([id]) => id), "show-legacy", "compare", "show-physical", "window", "channel"]) {
+    for (const id of [...prototypeTraces.map(([id]) => id), "show-legacy", "compare", "show-physical", "window", "channel", "show-rotor-target"]) {
         controls[id].addEventListener("change", () => { needsDraw = true; });
     }
 
@@ -590,6 +614,11 @@
         }
         if (controls.channel.value === "rpm") {
             engineTraces.push(series("红线", "#ff8e7e", () => params.redline, true));
+        }
+        const showShaft = controls.channel.value === "rotor";
+        controls["rotor-target-toggle"].hidden = !showShaft;
+        if (showShaft && controls["show-rotor-target"].checked) {
+            engineTraces.push(series("V1.5 目标轴速", "#ff986d", point => 100 * point.pedalBoostLimit.rotorTarget, true));
         }
 
         let pressureHigh = Math.max(0.5, params.target);

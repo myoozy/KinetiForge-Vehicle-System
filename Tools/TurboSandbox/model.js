@@ -112,6 +112,7 @@ const TurboSandbox = (() => {
             drive = s.exhaustDrive;
         }
         const rotorTarget = targetAt(rpm / p.fullRpm, pedalSpeed) * Math.sqrt(drive);
+        s.rotorTarget = rotorTarget;
         advanceCurveRotor(p, s, rotorTarget);
         // Limit the shaft speed used for manifold boost during a lift while the actual shaft coasts.
         const boost = limitBoostByPedal
@@ -489,7 +490,9 @@ const TurboSandbox = (() => {
             ticks = 0;
             forcedCut = false;
             legacy = { rotor: 0, manifold: 0, valve: false, torque: 0 };
-            pedalModels = pedalTurboModels.map(model => ({ ...model, state: { rotor: 0, manifold: 0, torque: 0, exhaustDrive: 0 } }));
+            pedalModels = pedalTurboModels.map(model => ({
+                ...model, state: { rotor: 0, rotorTarget: 0, manifold: 0, torque: 0, exhaustDrive: 0 }
+            }));
             exhaustEngine = pedalModels.find(model => model.key === "pedalBoostLimit").state;
             exhaust = { heat: 0, fuel: 0, intensity: 0, injection: false, spark: false };
             airflowPrototype = { rotor: 0, manifold: 0, torque: 0 };
@@ -570,7 +573,7 @@ const TurboSandbox = (() => {
                 if (p.target > 0) {
                     advancePedalTurbo(p, model, rpmOf(state), pedal, firing(state));
                 } else {
-                    Object.assign(state, { rotor: 0, manifold: 0, exhaustDrive: 0 });
+                    Object.assign(state, { rotor: 0, rotorTarget: 0, manifold: 0, exhaustDrive: 0 });
                 }
             }
             if (p.target > 0) {

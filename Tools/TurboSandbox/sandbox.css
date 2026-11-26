@@ -110,6 +110,7 @@ input[aria-invalid="true"] { border-color: #ff8e7e; }
 .chart-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
 .chart-heading p { color: var(--muted); font-size: .77rem; margin-top: 4px; }
 .toggle { display: flex; align-items: center; font-size: .79rem; color: var(--muted); }
+#rotor-target-toggle[hidden] { display: none; }
 .trace-toggles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 9px; }
 #boost-curve {
     width: 100%;

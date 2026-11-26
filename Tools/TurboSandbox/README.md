@@ -62,6 +62,8 @@ Background: [Eriksson et al., Modeling of a Turbocharged SI Engine](https://www.
 
 ## Browser V1.5 comparison
 
+Use **全松油看滑行** and **全油门断火看轴速** to compare the two transients at the same fixed engine speed. Both use **试验断火时长**, and the chart plots the current V1.5 target alongside actual shaft speed. With the throttle fully closed, the shaft target drops to zero. With full pedal and spark cut, the target follows the declining exhaust drive. Adjust **转子滑行 T95** on the lift, then **排气驱动响应 T95** on the cut. Changing either parameter replays the current comparison.
+
 The default traces show the current **按踏板限增压** model and the earlier **线性插值** manifold pressure prototype. Choose **定转速试验台**, hold 50% pedal, or set **松到** to 50% to replay a partial lift. Toggle **先乘后限** or **原轴速目标** to inspect other shaft targets, or **气流估算** to show the airflow version. Each model integrates its own engine RPM in the loaded and neutral modes. **排气驱动响应 T95** applies to both pedal-limited V1.5 traces. It controls how long exhaust drive takes to complete 95% of its change after combustion starts or stops. Set it to zero to switch drive immediately.
 
 Under **V1.5 共用设置**, enter one point per line as `relative shaft speed, fraction of maximum boost`. Both coordinates run from 0 to 1. Points interpolate linearly with fixed endpoints at (0, 0) and (1, 1). V1.5 multiplies the interpolated fraction by **目标增压** to estimate compressor outlet gauge pressure in bar. Leaving the curve blank uses the square of relative shaft speed, so pressure builds from zero shaft speed without a dead zone.

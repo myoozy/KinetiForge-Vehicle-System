@@ -26,6 +26,8 @@
                         <button type="button" data-replay-duration="0.15">短松 0.15 s</button>
                         <button type="button" data-replay-duration="0.60">长松 0.60 s</button>
                         <button id="cut-replay" type="button">断火再点火</button>
+                        <button id="shaft-coast-replay" type="button" title="定转速全松油门，使用试验断火时长作为对照时长">全松油看滑行</button>
+                        <button id="shaft-cut-replay" type="button" title="同转速全油门断火，使用试验断火时长">全油门断火看轴速</button>
                         <button id="rev-run" type="button">空挡拉到红线</button>
                         <button id="pause" type="button">暂停</button>
                         <button id="step" type="button" disabled>单步 1 ms</button>
@@ -69,6 +71,7 @@
                         <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">% · 各模型的参考轴速</p></div>
                         <label class="sr-only" for="channel">发动机图表信号</label>
                         <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm">发动机转速</option><option value="rotor" selected>涡轮相对轴速</option><option value="valve">BOV 开度</option></select>
+                        <label class="toggle" id="rotor-target-toggle"><input type="checkbox" id="show-rotor-target"> V1.5 目标轴速</label>
                     </header>
                     <div class="legend" id="engine-legend"></div>
                     <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
