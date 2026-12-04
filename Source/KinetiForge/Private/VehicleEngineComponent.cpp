@@ -146,6 +146,12 @@ void UVehicleEngineComponent::SetTurboConfig(const FVehicleEngineTurboConfig& Ne
 	SubmitRuntimeSettings();
 }
 
+void UVehicleEngineComponent::ToggleTurboAntiLag()
+{
+	TurboConfig.bEnableAntiLag = !TurboConfig.bEnableAntiLag;
+	SubmitRuntimeSettings();
+}
+
 void UVehicleEngineComponent::SetExhaustConfig(const FVehicleEngineExhaustConfig& NewConfig)
 {
 	ExhaustConfig = NewConfig;

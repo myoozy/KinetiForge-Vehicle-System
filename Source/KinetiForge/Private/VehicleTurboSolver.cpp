@@ -44,16 +44,29 @@ namespace
 			? FMath::Clamp(Config.AntiLagArmingThrottle, 0.f, 1.f) : 1.f;
 		if (Engine.bFuelInjection && Engine.RawThrottleInput >= ArmingPedal)
 		{
-			State.TimeRemaining = Duration;
-			State.ArmedRotor = Rotor;
+			State = {};
+			State.bArmed = true;
 			return 0.f;
 		}
 
 		const float ActivationPedal = FMath::IsFinite(Config.AntiLagActivationThrottle)
 			? FMath::Clamp(Config.AntiLagActivationThrottle, 0.f, ArmingPedal) : 0.f;
+		if (Engine.RawThrottleInput > ActivationPedal)
+		{
+			// A gradual lift can stay armed here. Reapplying pedal interrupts an active hold.
+			State.TimeRemaining = 0.f;
+			return 0.f;
+		}
+
+		if (State.bArmed)
+		{
+			State.bArmed = false;
+			State.TimeRemaining = Duration;
+			State.RotorAtActivation = Rotor;
+		}
 		const float Remaining = FMath::Min(State.TimeRemaining, Duration);
 		State.TimeRemaining = FMath::Max(0.f, Remaining - DeltaTime);
-		return Remaining > 0.f && Engine.RawThrottleInput <= ActivationPedal ? Ratio : 0.f;
+		return Remaining > 0.f ? Ratio : 0.f;
 	}
 
 	float ResponseFraction(float Duration, float DeltaTime)
@@ -124,7 +137,7 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 
 	const float AntiLagRatio = UpdateAntiLagRequest(Config, Engine, State.AntiLag, State.Rotor, RPM, DeltaTime);
 	const float AntiLagTarget = AntiLagRatio > 0.f
-		? FMath::Min(State.AntiLag.ArmedRotor, RotorForPressureFraction(Config, AntiLagRatio)) : 0.f;
+		? FMath::Min(State.AntiLag.RotorAtActivation, RotorForPressureFraction(Config, AntiLagRatio)) : 0.f;
 	Engine.bIsAntiLagTriggered = AntiLagTarget > 0.f;
 	State.AntiLagExhaust = 0.f;
 

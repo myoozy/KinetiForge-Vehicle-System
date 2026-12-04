@@ -99,6 +99,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VehicleEngine")
 	void SetTurboConfig(const FVehicleEngineTurboConfig& NewConfig);
 
+	/** Toggle turbo anti-lag while keeping the current turbo tuning. */
+	UFUNCTION(BlueprintCallable, Category = "VehicleEngine")
+	void ToggleTurboAntiLag();
+
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	const FVehicleEngineExhaustConfig& GetExhaustConfig() { return ExhaustConfig; }
 

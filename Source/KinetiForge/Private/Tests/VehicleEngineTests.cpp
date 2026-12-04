@@ -360,6 +360,23 @@ bool FVehicleTurboLiftTest::RunTest(const FString& Parameters)
 	for (int32 Step = 0; Step < 37; ++Step) DynoStep(*Engine, Dt, 0.f);
 	TestFalse(TEXT("ALS expires after the configured window"), State.bIsAntiLagTriggered);
 
+	WarmBoost(*Engine, Dt);
+	ConsumeEvent();
+	for (int32 Step = 0; Step < 48; ++Step) DynoStep(*Engine, Dt, 0.25f);
+	TestFalse(TEXT("A partial lift above the activation position leaves ALS armed"), State.bIsAntiLagTriggered);
+	const float RotorAtRelease = State.TurboSpool;
+	DynoStep(*Engine, Dt, 0.f);
+	TestTrue(TEXT("A full release starts ALS even after a slow lift and cylinder fuel cut"),
+		State.bIsAntiLagTriggered && !State.bFuelInjection);
+	TestTrue(TEXT("ALS holds at most the shaft speed at activation"), State.TurboSpool <= RotorAtRelease + KINDA_SMALL_NUMBER);
+	for (int32 Step = 0; Step < 28; ++Step) DynoStep(*Engine, Dt, 0.f);
+	TestTrue(TEXT("The hold window is measured from activation"), State.bIsAntiLagTriggered);
+	DynoStep(*Engine, Dt, 0.25f);
+	TestFalse(TEXT("Reapplying pedal above the activation position stops the hold"), State.bIsAntiLagTriggered);
+	DynoStep(*Engine, Dt, 0.f);
+	TestFalse(TEXT("A second lift needs a new arming input"), State.bIsAntiLagTriggered);
+	ConsumeEvent();
+
 	Turbo.bEnableBlowOffEvent = false;
 	Engine->SetTurboConfig(Turbo);
 	WarmBoost(*Engine, Dt);

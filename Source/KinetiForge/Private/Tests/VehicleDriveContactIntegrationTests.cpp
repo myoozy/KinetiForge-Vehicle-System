@@ -30,6 +30,7 @@
 #include "TimerManager.h"
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
+#include "UObject/Script.h"
 #endif
 
 struct FVehicleDriveContactIntegrationProbe
@@ -692,9 +693,32 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 		FVehicleEngineTurboConfig Turbo = Car.Engine->GetTurboConfig();
 		if (!Test.TestTrue(TEXT("The TCR template loads with configured boost"),
 			Turbo.MaxBoostPressure > 0.f)) return false;
-		if (!bHoldRedline) Turbo.bEnableAntiLag = Index == 1;
-		else Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
-		Car.Engine->SetTurboConfig(Turbo);
+		if (bHoldRedline)
+		{
+			Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
+		}
+		else
+		{
+			Turbo.AntiLagArmingThrottle = 0.45f;
+			Car.Engine->SetTurboConfig(Turbo);
+			const bool bEnableAntiLag = Index == 1;
+			if (Turbo.bEnableAntiLag != bEnableAntiLag)
+			{
+				UFunction* ToggleAntiLag = Car.Actor->FindFunction(TEXT("ToggleAntiLag"));
+				if (!Test.TestTrue(TEXT("The template exposes a parameterless anti-lag toggle"),
+					ToggleAntiLag && ToggleAntiLag->ParmsSize == 0)) return false;
+#if WITH_EDITOR
+				FEditorScriptExecutionGuard ScriptGuard;
+#endif
+				Car.Actor->ProcessEvent(ToggleAntiLag, nullptr);
+			}
+			const FVehicleEngineTurboConfig& UpdatedTurbo = Car.Engine->GetTurboConfig();
+			if (!Test.TestEqual(TEXT("The Blueprint toggle updates the engine's anti-lag switch"),
+				UpdatedTurbo.bEnableAntiLag, bEnableAntiLag)) return false;
+			Test.TestEqual(TEXT("The toggle preserves boost target"), UpdatedTurbo.MaxBoostPressure, Turbo.MaxBoostPressure);
+			Test.TestEqual(TEXT("The toggle preserves a custom arming position"),
+				UpdatedTurbo.AntiLagArmingThrottle, Turbo.AntiLagArmingThrottle);
+		}
 		FVehicleGearboxConfig Gearbox = Car.Gearbox->GetConfig();
 		Gearbox.bSequentialGearbox = true;
 		Gearbox.ShiftDelay = 0.2f;
