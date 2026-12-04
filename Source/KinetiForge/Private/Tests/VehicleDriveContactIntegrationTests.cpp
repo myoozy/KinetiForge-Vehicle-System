@@ -328,14 +328,6 @@ bool FVehicleDriveDynamicContactReactionTest::RunTest(const FString& Parameters)
 
 namespace
 {
-	struct FTurboRoadProfile
-	{
-		const TCHAR* Name = TEXT("TCR");
-		const TCHAR* Blueprint = TEXT("/KinetiForge/Template/Vehicles/FWD/Sedan/BP_TCR.BP_TCR_C");
-		float RollingStartMps = 9.f;
-		bool bTCR = true;
-	};
-
 	struct FTurboRoadVehicle
 	{
 		AActor* Actor = nullptr;
@@ -368,7 +360,6 @@ namespace
 		float PeakDrivenTireForce = 0.f;
 		float PeakWheelTorque = 0.f;
 		float LiftTriggerBar = 0.2f;
-		bool bSawBOV = false;
 		bool bSawAntiLagOnLift = false;
 		bool bSawAntiLagOnCut = false;
 		int32 RedlineFrame = INDEX_NONE;
@@ -384,21 +375,13 @@ namespace
 
 	struct FTurboRoadRun
 	{
-		FTurboRoadProfile Profile;
 		VehicleDriveContactIntegration::FWorldOwner Owner;
 		FAutomationTestBase* Test = nullptr;
-		FTurboRoadVehicle Vehicles[2];
+		TArray<FTurboRoadVehicle> Vehicles;
 		int32 Frame = 0;
-		bool bCompareAntiLag = false;
-		bool bTryDualVolume = false;
 		bool bHoldRedline = false;
 		static constexpr int32 RedlineRate = 240;
-
-		static float ChargePressure(const FVehicleEngineSimState& Engine)
-		{
-			if (Engine.DualVolumeTurbo.bActive) return Engine.DualVolumeTurbo.ChargeBoost;
-			return Engine.TurboV2.bActive ? Engine.TurboV2.ChargeBoost : Engine.TurboPressure;
-		}
+		static constexpr float RollingStartMps = 9.f;
 
 		~FTurboRoadRun()
 		{
@@ -413,7 +396,7 @@ namespace
 			constexpr int32 FramesPerRoadFrame = RedlineRate / 60;
 			if (Frame == 60 * FramesPerRoadFrame)
 			{
-				Car.Chassis->SetPhysicsLinearVelocity(Car.Chassis->GetForwardVector() * (100.f * Profile.RollingStartMps));
+				Car.Chassis->SetPhysicsLinearVelocity(Car.Chassis->GetForwardVector() * (100.f * RollingStartMps));
 				Car.Drive->InputThrottle(0.6f, true);
 			}
 			if (Frame >= 72 * FramesPerRoadFrame && Frame < 108 * FramesPerRoadFrame)
@@ -457,7 +440,7 @@ namespace
 				const float Factor = 1.f / Car.SteadyFrames;
 				Test->AddInfo(FString::Printf(TEXT("%s at redline: entry %.3f bar / %.3f shaft; steady %.3f bar / %.3f shaft, "
 					"%.1f%% firing, %.1f Nm mean clutch torque, %.2f -> %.2f m/s"),
-					Engine.TurboV15.bActive ? TEXT("V1.5") : TEXT("Dual Volume"), Car.EntryManifold, Car.EntrySpool,
+					TEXT("Turbo"), Car.EntryManifold, Car.EntrySpool,
 					Car.SteadyManifold * Factor, Car.SteadySpool * Factor, 100.f * Car.FiringFrames * Factor,
 					Car.SteadyClutchTorque * Factor, Car.SteadyStartSpeed, SpeedMps));
 			}
@@ -467,7 +450,7 @@ namespace
 		{
 			const FVehiclePowerUnitResult Result = Vehicle.Bridge->ReadResult();
 			const auto& Engine = Result.EngineState;
-			const float Pressure = ChargePressure(Engine);
+			const float Pressure = Engine.TurboPressure;
 			Vehicle.GroundedFrames += Result.Telemetry.NumOfWheelsOnGround >= 2;
 			Vehicle.PeakSpeed = FMath::Max(Vehicle.PeakSpeed, Result.Telemetry.AbsoluteWorldLinearVelocity.Size2D());
 			Vehicle.PeakClutchTorque = FMath::Max(Vehicle.PeakClutchTorque, FMath::Abs(Result.ClutchState.ClutchTorque));
@@ -488,7 +471,7 @@ namespace
 			{
 				// Begin the in-gear pull already rolling, so clutch launch and
 				// stall recovery do not decide the turbo comparison.
-				Vehicle.Chassis->SetPhysicsLinearVelocity(Vehicle.Chassis->GetForwardVector() * (100.f * Profile.RollingStartMps));
+				Vehicle.Chassis->SetPhysicsLinearVelocity(Vehicle.Chassis->GetForwardVector() * (100.f * RollingStartMps));
 				Vehicle.Drive->InputThrottle(0.6f, true);
 			}
 			if (Frame < 72) return;
@@ -504,7 +487,7 @@ namespace
 			}
 			if (bCanLift && Vehicle.LiftFrame == INDEX_NONE && Pressure > Vehicle.LiftTriggerBar && Engine.bSpark && Engine.bFuelInjection)
 			{
-				if (bCompareAntiLag && Engine.EngineRPM <= Vehicle.Engine->GetTurboConfig().AntiLagMinRPM) return;
+				if (Engine.EngineRPM <= Vehicle.Engine->GetTurboConfig().AntiLagMinRPM) return;
 				Vehicle.LiftFrame = Frame;
 				Vehicle.BeforeLiftPressure = Pressure;
 				Vehicle.BeforeLiftSpool = Engine.TurboSpool;
@@ -512,7 +495,6 @@ namespace
 			}
 			if (Vehicle.LiftFrame != INDEX_NONE && Vehicle.ReapplyFrame == INDEX_NONE)
 			{
-				Vehicle.bSawBOV |= Engine.bIsTurboBlowingOff;
 				Vehicle.bSawAntiLagOnLift |= Engine.bIsAntiLagTriggered;
 				Vehicle.PeakLiftSpool = FMath::Max(Vehicle.PeakLiftSpool, Engine.TurboSpool);
 				if (Frame == Vehicle.LiftFrame + 12)
@@ -528,11 +510,9 @@ namespace
 			{
 				Vehicle.ReapplyPressure = Pressure;
 			}
-			const bool bReadyForShift = Profile.bTCR
-				? Pressure > FMath::Max(0.12f, Vehicle.AfterLiftPressure + 0.08f)
-				: Pressure > Vehicle.LiftTriggerBar;
+			const bool bReadyForShift = Pressure > FMath::Max(0.12f, Vehicle.AfterLiftPressure + 0.08f);
 			if (Vehicle.ReapplyFrame != INDEX_NONE && Vehicle.ShiftFrame == INDEX_NONE
-				&& Frame >= Vehicle.ReapplyFrame + (bCompareAntiLag || !Profile.bTCR ? 6 : 4) && bReadyForShift
+				&& Frame >= Vehicle.ReapplyFrame + 6 && bReadyForShift
 				&& Engine.bSpark && Engine.bFuelInjection)
 			{
 				Vehicle.ShiftFrame = Frame;
@@ -578,13 +558,13 @@ namespace
 				// The additional vehicle pairs lift together once both have boost, so
 				// the driver input leading into the comparison is the same.
 				bool bCanLift = true;
-				if (!Profile.bTCR && Frame >= 108 && Vehicles[0].LiftFrame == INDEX_NONE)
+				if (Frame >= 108 && Vehicles[0].LiftFrame == INDEX_NONE)
 				{
 					for (const auto& Vehicle : Vehicles)
 					{
 						const auto Engine = Vehicle.Bridge->ReadResult().EngineState;
-						const float Pressure = ChargePressure(Engine);
-						bCanLift &= Pressure > Vehicle.LiftTriggerBar && Engine.bSpark && Engine.bFuelInjection;
+						const float Pressure = Engine.TurboPressure;
+						bCanLift &= Pressure > Vehicle.LiftTriggerBar && Engine.EngineRPM > Vehicle.Engine->GetTurboConfig().AntiLagMinRPM && Engine.bSpark && Engine.bFuelInjection;
 					}
 				}
 				for (auto& Vehicle : Vehicles) Sample(Vehicle, bCanLift);
@@ -595,7 +575,7 @@ namespace
 			if (bHoldRedline)
 			{
 				if (Frame < 15 * RedlineRate &&
-					(Vehicles[0].SteadyFrames < 2 * RedlineRate || Vehicles[1].SteadyFrames < 2 * RedlineRate)) return false;
+					Vehicles[0].SteadyFrames < 2 * RedlineRate) return false;
 				for (const auto& Car : Vehicles)
 				{
 					Test->TestEqual(TEXT("In-gear full throttle supplies two seconds of redline telemetry"), Car.SteadyFrames, 2 * RedlineRate);
@@ -608,50 +588,34 @@ namespace
 				&& Frame >= FMath::Max(Vehicles[0].RecoveryFrame, Vehicles[1].RecoveryFrame) + 60;
 			if (Frame < 660 && !bFinished) return false;
 
-			for (int32 Index = 0; Index < UE_ARRAY_COUNT(Vehicles); ++Index)
+			for (int32 Index = 0; Index < Vehicles.Num(); ++Index)
 			{
 				const auto& Car = Vehicles[Index];
 				const auto Result = Car.Bridge->ReadResult();
-				const TCHAR* Model = bCompareAntiLag ? (Index == 0 ? TEXT("V2 ALS off") : TEXT("V2 ALS on"))
-					: (Index == 0 ? TEXT("Legacy") : (bTryDualVolume ? TEXT("Dual Volume") : TEXT("V2")));
+				const TCHAR* Model = Index == 0 ? TEXT("ALS off") : TEXT("ALS on");
 				const float Distance = FVector::Dist2D(Car.StartLocation, Car.Chassis->GetComponentLocation()) / 100.f;
-				Test->AddInfo(FString::Printf(TEXT("%s %s: %.1f m travel, %.1f m/s peak, %d grounded frames; "
+				Test->AddInfo(FString::Printf(TEXT("%s TCR: %.1f m travel, %.1f m/s peak, %d grounded frames; "
 					"lift %.3f -> %.3f bar, %.2f -> %.2f spool, %.3f bar manifold; reapply %.3f bar after 100 ms; "
 					"shift %.3f -> %.3f bar over %d cut frames; "
 					"clutch %.1f Nm peak / %.1f Nm rated; wheel torque %.0f Nm, tire force %.0f N, height %.0f cm; "
 					"end %.0f RPM, gear %d, brake %.2f, handbrake %.2f"),
-					Model, Profile.Name, Distance, Car.PeakSpeed, Car.GroundedFrames, Car.BeforeLiftPressure, Car.AfterLiftPressure,
+					Model, Distance, Car.PeakSpeed, Car.GroundedFrames, Car.BeforeLiftPressure, Car.AfterLiftPressure,
 					Car.BeforeLiftSpool, Car.AfterLiftSpool, Car.AfterLiftManifold, Car.ReapplyPressure,
 					Car.BeforeShiftPressure, Car.CutPressure, Car.SparkCutFrames, Car.PeakClutchTorque,
 					Car.RatedClutchTorque, Car.PeakWheelTorque, Car.PeakDrivenTireForce, Car.Chassis->GetComponentLocation().Z,
 					Result.EngineState.EngineRPM, Car.Gearbox->GetCurrentGear(),
 					Result.InputValues.Final.Brake, Result.InputValues.Final.Handbrake));
 				Test->TestTrue(FString::Printf(TEXT("%s drives under wheel load"), Model),
-					Distance > 5.f && Car.GroundedFrames > 60 && Car.PeakSpeed > Profile.RollingStartMps + 0.5f
+					Distance > 5.f && Car.GroundedFrames > 60 && Car.PeakSpeed > RollingStartMps + 0.5f
 					&& Car.PeakClutchTorque > 50.f && Car.PeakDrivenTireForce > 100.f);
-				Test->TestTrue(FString::Printf(TEXT("%s builds boost and opens the blow-off valve on lift"), Model),
-					Car.bSawBOV && Car.ReapplyFrame != INDEX_NONE);
+				Test->TestTrue(FString::Printf(TEXT("%s builds boost and enters vacuum on lift"), Model),
+					Car.ReapplyFrame != INDEX_NONE && Car.AfterLiftManifold < 0.f);
 				Test->TestTrue(FString::Printf(TEXT("%s completes the sequential shift and restores spark"), Model),
 					Car.SparkCutFrames > 0 && Car.RecoveryFrame != INDEX_NONE);
 				const float ExpectedCapacity = Car.Engine->GetMaxEngineTorque() * Car.Drive->GetClutch()->GetConfig().Capacity;
 				Test->TestTrue(FString::Printf(TEXT("%s clutch uses the engine's reported torque rating"), Model),
 					FMath::IsNearlyEqual(Car.RatedClutchTorque, ExpectedCapacity, 0.1f));
-				if (bTryDualVolume && Index == 1)
-				{
-					Test->TestTrue(TEXT("The template uses Dual Volume in the physics runtime"), Result.EngineState.DualVolumeTurbo.bActive);
-					Test->TestTrue(TEXT("The lifted manifold goes into vacuum while the rotor keeps spinning"),
-						Car.AfterLiftManifold < 0.f && Car.AfterLiftSpool > 0.f);
-					Test->TestTrue(TEXT("Pressure recovers after reapplying the throttle"), Car.ReapplyPressure > Car.AfterLiftPressure);
-				}
-				else if (!bCompareAntiLag && Index == 1)
-				{
-					Test->TestTrue(TEXT("V2 sheds a larger fraction of charge pressure than shaft speed on lift"),
-						Car.AfterLiftPressure < Car.BeforeLiftPressure
-						&& Car.AfterLiftSpool * Car.BeforeLiftPressure > Car.BeforeLiftSpool * Car.AfterLiftPressure);
-					Test->TestTrue(TEXT("V2 loses boost during shift spark cut"), Car.CutPressure < Car.BeforeShiftPressure);
-				}
 			}
-			if (bCompareAntiLag)
 			{
 				const auto& Off = Vehicles[0];
 				const auto& On = Vehicles[1];
@@ -672,34 +636,23 @@ namespace
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FAdvanceTurboRoadRun, TSharedPtr<FTurboRoadRun>, Run);
 bool FAdvanceTurboRoadRun::Update() { return Run->Advance(); }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRoadTest, "KinetiForge.Engine.TurboV2.TCRRoadAB",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleDualVolumeTurboRoadTest, "KinetiForge.Engine.DualVolume.TCRRoad",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboAntiLagRoadTest, "KinetiForge.Engine.TurboV2.TCRAntiLagRoadAB",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRallyRoadTest, "KinetiForge.Engine.TurboV2.RallyRoadAB",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboGT3RoadTest, "KinetiForge.Engine.TurboV2.GT3RoadAB",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRoadTest, "KinetiForge.Engine.Turbo.TCRRoad",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRedlineRoadTest, "KinetiForge.Engine.RedlineRoad",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, const FTurboRoadProfile& Profile = {},
-	bool bTryDualVolume = false, bool bHoldRedline = false)
+static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 {
 	using namespace VehicleDriveContactIntegration;
 	const auto Run = MakeShared<FTurboRoadRun>();
 	Run->Test = &Test;
-	Run->bCompareAntiLag = bCompareAntiLag;
-	Run->bTryDualVolume = bTryDualVolume;
 	Run->bHoldRedline = bHoldRedline;
-	Run->Profile = Profile;
+	Run->Vehicles.SetNum(bHoldRedline ? 1 : 2);
 	UWorld* World = CreateWorld(Test, Run->Owner, true);
 	if (!World) return false;
 	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
 	World->GetPhysicsScene()->GetSolver()->SetThreadingMode_External(Chaos::EThreadingModeTemp::TaskGraph);
-	UClass* CarClass = LoadClass<AActor>(nullptr, Profile.Blueprint);
+	UClass* CarClass = LoadClass<AActor>(nullptr, TEXT("/KinetiForge/Template/Vehicles/FWD/Sedan/BP_TCR.BP_TCR_C"));
 	if (!Test.TestNotNull(TEXT("Vehicle Blueprint loads"), CarClass)) return false;
 #if WITH_EDITOR
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -707,7 +660,7 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, c
 	UBoxComponent* Road = AddBox(*World, TEXT("TurboTestRoad"),
 		FVector(0.f, 0.f, -20.f), FVector(50000.f, 8000.f, 20.f), false);
 	if (!Test.TestNotNull(TEXT("Flat test road exists"), Road)) return false;
-	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Run->Vehicles); ++Index)
+	for (int32 Index = 0; Index < Run->Vehicles.Num(); ++Index)
 	{
 		auto& Car = Run->Vehicles[Index];
 		Car.StartLocation = FVector(0.f, Index == 0 ? -500.f : 500.f, 100.f);
@@ -737,31 +690,10 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, c
 			Car.WheelBridges.Add(Bridge);
 		}
 		FVehicleEngineTurboConfig Turbo = Car.Engine->GetTurboConfig();
-		const bool bStockTurbo = Turbo.MaxBoostPressure > 0.f;
-		if (Profile.bTCR && !Test.TestTrue(TEXT("The TCR template loads with Dual Volume and configured boost"),
-			bStockTurbo && Turbo.TurboModel == EVehicleTurboModel::DualVolume)) return false;
-		if (!bStockTurbo)
-		{
-			const auto& Engine = Car.Engine->GetNaturallyAspiratedEngineConfig();
-			Turbo.MaxBoostPressure = 0.65f;
-			Turbo.SpoolStartRPM = Engine.EngineIdleRPM * 1.15f;
-			Turbo.FullBoostRPM = FMath::Lerp(Engine.EngineIdleRPM, Engine.EngineMaxRPM, 0.4f);
-		}
-		if (!Profile.bTCR) Car.LiftTriggerBar = FMath::Clamp(0.25f * Turbo.MaxBoostPressure, 0.08f, 0.2f);
-		if (Index == 0) Test.AddInfo(FString::Printf(TEXT("%s setup (%s): %.2f bar, full boost %.0f RPM, rise %.2f s, vent %.2f s, asset anti-lag %d above %.0f RPM, target ratio %.2f"),
-			Profile.Name, bStockTurbo ? TEXT("asset turbo") : TEXT("test turbo"), Turbo.MaxBoostPressure,
-			Turbo.FullBoostRPM, Turbo.SpoolUpDuration, Turbo.PressureDecayDuration,
-			Turbo.bEnableAntiLag, Turbo.AntiLagMinRPM, Turbo.AntiLagTargetPressureRatio));
-		Turbo.bEnableAntiLag = bCompareAntiLag && Index == 1;
-		if (bHoldRedline)
-		{
-			Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
-			Turbo.TurboModel = Index == 0 ? EVehicleTurboModel::V15 : EVehicleTurboModel::DualVolume;
-		}
-		else if (!bTryDualVolume || Index == 0)
-		{
-			Turbo.TurboModel = bCompareAntiLag || Index == 1 ? EVehicleTurboModel::V2 : EVehicleTurboModel::Legacy;
-		}
+		if (!Test.TestTrue(TEXT("The TCR template loads with configured boost"),
+			Turbo.MaxBoostPressure > 0.f)) return false;
+		if (!bHoldRedline) Turbo.bEnableAntiLag = Index == 1;
+		else Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
 		Car.Engine->SetTurboConfig(Turbo);
 		FVehicleGearboxConfig Gearbox = Car.Gearbox->GetConfig();
 		Gearbox.bSequentialGearbox = true;
@@ -779,18 +711,6 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bCompareAntiLag, c
 }
 
 bool FVehicleTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false); }
-bool FVehicleTurboRedlineRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false, {}, false, true); }
-bool FVehicleDualVolumeTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false, {}, true); }
-bool FVehicleTurboAntiLagRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true); }
-bool FVehicleTurboRallyRoadTest::RunTest(const FString& Parameters)
-{
-	return StartTurboRoadRun(*this, false,
-		{TEXT("Rally"), TEXT("/KinetiForge/Template/Vehicles/AWD/Rally/BP_Rally.BP_Rally_C"), 9.f, false});
-}
-bool FVehicleTurboGT3RoadTest::RunTest(const FString& Parameters)
-{
-	return StartTurboRoadRun(*this, false,
-		{TEXT("GT3"), TEXT("/KinetiForge/Template/Vehicles/RWD/MuscleCar/BP_GT3.BP_GT3_C"), 11.f, false});
-}
+bool FVehicleTurboRedlineRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true); }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

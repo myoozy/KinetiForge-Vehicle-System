@@ -32,33 +32,15 @@ The assembly updates automatically by default. For standalone wheel or axle comp
 
 Class or property names may change between releases. Before opening an upgraded project, back it up and copy the complete `[CoreRedirects]` section from the plugin's `Config/DefaultEngine.ini` into the project's `Config/DefaultEngine.ini` (create the project file if needed). Open the project and resolve any reported asset errors; then inspect and resave affected assets. Many configuration properties are now `protected`; use their corresponding `SetXXXX` functions when Blueprint access requires it.
 
-### Tuning the TCR turbo
+### Turbo migration and tuning
 
-The `BP_TCR` example uses **Dual Volume**. Set **Boost Target (bar)** on `BP_TCREngine` and check the actual boost on a full-throttle pull under load. If boost falls near redline with the shaft at 100%, try increasing **Compressor Flow Capacity**. The [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) covers the readouts and the advanced settings for building boost sooner.
+The engine uses one turbo solver. Existing assets retain shared settings such as **Boost Target (bar)**, **Full Boost RPM**, **Spool Up Duration**, and **Boost Efficiency**. A boost target of zero leaves the engine naturally aspirated.
 
-### Trying Turbo V2
+If you authored custom settings in the experimental nested turbo config, copy the pressure curve, exhaust drive response, and blow-off event settings into the corresponding fields directly on **Turbo Config**. Refresh any Blueprint nodes that split the old struct or reference retired fields.
 
-Existing engine assets default to `Legacy`. On a turbocharged engine, select `V2 (Experimental)` in **Turbo Config → Turbo Model** to try the new solver. The engine keeps its existing boost, RPM, and timing values. V2 adds `PressureBuildDuration` (pipe filling, default 0.1 s) and `RotorCoastDuration` (shaft slowdown under bearing drag, default 1.2 s). `SpoolUpDuration` describes shaft rise, and `PressureDecayDuration` describes pipe venting during a reference throttle lift. V2 runs its timing calibrations within 0.01–10 seconds.
+The `BP_TCR` example uses a 1.5 bar target. To tune it, open `BP_TCREngine` and check a full-throttle pull under load. Follow the [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) for pressure, shaft response, anti-lag, and the optional Blueprint audio event.
 
-In V2, `MaxBoostPressure` sets the charge-pipe boost target in bar. The wastegate uses predicted airflow at that target to limit turbine drive as the rotor approaches the speed needed to sustain it. Stored air and shaft inertia can still cause short overshoot during a transient.
-
-`SpoolStartRPM` is where engine exhaust begins driving the turbine in V2. Boost can build progressively between that point and `FullBoostRPM`, the full-throttle reference for sustained boost. The pressure reached during a pull depends on how long the turbo has had to spool and fill the charge pipe.
-
-Use `GetIntakeManifoldPressure` for signed gauge pressure after the throttle and `GetTurboChargePressure` for gauge pressure before the throttle. Both report bar. `GetTurboPressure` retains its Blueprint signature and reports manifold pressure in V2. Legacy still provides its historical pressure estimate, and its charge-pipe getter returns the positive part of that estimate. If a Blueprint builds a new turbo config at runtime, set its `TurboModel` explicitly to opt in. Select `Legacy` again to A/B test the same vehicle with its original settings.
-
-V2 uses `StaticIntakeRestriction` as the reference manifold gauge pressure with no boost and the throttle fully closed at the engine's own `EngineIdleRPM`. It uses `FullBoostRPM` for this reference if idle RPM is unset. Vacuum may deepen at higher RPM. The modeled throttle pressure drop falls to zero at full opening. Airflow uses actual RPM even beyond `FullBoostRPM`.
-
-The blow-off valve opens during a lift when the added pressure drop across the throttle exceeds the magnitude of the calibrated idle vacuum, the charge pipe has boost, and the compressor supplies more air than the cylinders now draw. It compares with the throttle opening before the lift, so a gradual lift can also reach the threshold. With `StaticIntakeRestriction` set to zero, the modeled throttle has no pressure drop at any opening and cannot trigger the valve. `PressureDecayDuration` sets the reference venting response.
-
-During spark or fuel cut, the engine still draws air and the rotor coasts with its remaining inertia. V2 currently models turbine drive from combustion and anti-lag. Estimating drive from motored exhaust flow would require an exhaust-side model.
-
-`Use Mechanical Idle Throttle` preserves the built-in throttle opening with the pedal released. Turn it off in the advanced engine settings to allow a fully closed throttle above idle. Below idle, the engine can still open the throttle to recover RPM.
-
-V2 uses the existing anti-lag settings. It arms above `AntiLagMinRPM` with fuel and pedal at or above `AntiLagArmingThrottle` (default 50%). It adds exhaust drive when pedal is at or below `AntiLagActivationThrottle` (default 10%), within `AntiLagMaxDuration` of the last qualifying load sample (default 1 s). Both pedal settings use values from 0 to 1. Set the activation threshold below the arming threshold. `AntiLagTargetPressureRatio` requests the shaft speed associated with that fraction of target boost at the reference full-throttle condition. The request is capped at the shaft speed reached under load. Available anti-lag drive scales with cylinder airflow up to the reference airflow. The manifold can still go into vacuum on lift. Spark cut cancels anti-lag.
-
-With V2 anti-lag enabled, two advanced settings tune how the turbine responds. `AntiLagRotorSpeedDeficitForFullDrive` defaults to 0.15, so the controller requests full drive when the rotor falls 15 percentage points of reference speed below its target. `AntiLagMaxTurbineDriveRatio` defaults to 2.0 and caps extra drive at twice the reference bearing and compressor losses before the airflow and wastegate limits apply. A drive ratio of zero disables anti-lag drive.
-
-When Legacy is retired, drop the V2 suffix from the turbo model and solver names. Migrate serialized settings and Blueprint references to the remaining model.
+The retired runtime implementations are available at Git tag `turbo-models-before-cleanup`.
 
 ## Videos
 

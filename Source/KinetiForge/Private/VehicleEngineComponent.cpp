@@ -141,13 +141,8 @@ void UVehicleEngineComponent::SetNaturallyAspiratedEngineConfig(const FVehicleNa
 void UVehicleEngineComponent::SetTurboConfig(const FVehicleEngineTurboConfig& NewConfig)
 {
 	TurboConfig = NewConfig;
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
+	TurboConfig.BakePressureCurve();
 	RatedTurboTorque.Reset();
-	if (!bPowerUnitBridgeBound.Load() && TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
-	{
-		GetRatedTurboTorque();
-		State.DualVolumeTurbo.Calibration = RatedDualVolumeCalibration;
-	}
 	SubmitRuntimeSettings();
 }
 
@@ -159,10 +154,6 @@ void UVehicleEngineComponent::SetExhaustConfig(const FVehicleEngineExhaustConfig
 
 float UVehicleEngineComponent::GetMaxEngineTorque()
 {
-	if (TurboConfig.TurboModel == EVehicleTurboModel::Legacy)
-	{
-		return FVehicleEngineSolver::CalculateMaxTorque(FVehicleEngineParameters::FromConfig(NAConfig), TurboConfig);
-	}
 	return GetRatedTurboTorque();
 }
 
@@ -171,9 +162,7 @@ float UVehicleEngineComponent::GetRatedTurboTorque() const
 	if (!RatedTurboTorque.IsSet())
 	{
 		const auto Parameters = FVehicleEngineParameters::FromConfig(NAConfig);
-		RatedTurboTorque = TurboConfig.TurboModel == EVehicleTurboModel::DualVolume
-			? FVehicleEngineSolver::CalculateDualVolumeMaxTorque(Parameters, TurboConfig, CachedTorqueLUT, RatedDualVolumeCalibration)
-			: FVehicleEngineSolver::CalculateMaxTorque(Parameters, TurboConfig, CachedTorqueLUT, RatedTurboCalibration);
+		RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(Parameters, TurboConfig, CachedTorqueLUT);
 	}
 	return RatedTurboTorque.GetValue();
 }
@@ -181,7 +170,7 @@ float UVehicleEngineComponent::GetRatedTurboTorque() const
 void UVehicleEngineComponent::UpdateCachedLookUpTables()
 {
 	RatedTurboTorque.Reset();
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
+	TurboConfig.BakePressureCurve();
 	if (IsValid(NAConfig.EngineTorqueCurve))
 	{
 		CachedTorqueLUT.CopyFromRichCurve(
@@ -203,15 +192,10 @@ FVehicleEngineRuntimeSettings UVehicleEngineComponent::CaptureRuntimeSettings() 
 	FVehicleEngineRuntimeSettings Settings;
 	Settings.Parameters = FVehicleEngineParameters::FromConfig(NAConfig);
 	Settings.TurboConfig = TurboConfig;
-	Settings.TurboConfig.V15.PressureCurve = FRuntimeFloatCurve();
+	Settings.TurboConfig.PressureCurve = FRuntimeFloatCurve();
 	Settings.ExhaustConfig = ExhaustConfig;
 	Settings.TorqueLUT = CachedTorqueLUT;
-	if (TurboConfig.TurboModel != EVehicleTurboModel::Legacy)
-	{
-		Settings.RatedTurboTorque = GetRatedTurboTorque();
-		Settings.TurboCalibration = RatedTurboCalibration;
-		Settings.DualVolumeCalibration = RatedDualVolumeCalibration;
-	}
+	Settings.RatedTurboTorque = GetRatedTurboTorque();
 	return Settings;
 }
 
@@ -320,7 +304,7 @@ void UVehicleEngineComponent::OnRegister()
 {
 	PhysicsOwnership.InvalidateOwnerAndWait();
 	Super::OnRegister();
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V15) TurboConfig.V15.BakePressureCurve();
+	TurboConfig.BakePressureCurve();
 	RatedTurboTorque.Reset();
 }
 

@@ -23,8 +23,8 @@ class KINETIFORGE_API UVehicleEngineComponent : public UActorComponent
 	friend class UVehicleDriveAssemblyComponent;
 	friend struct FVehiclePowerLifetimeProbe;
 
-	// Non-reflected access for the legacy characterization bench; no runtime API.
-	friend struct FVehicleEngineLegacyProbe;
+	// Non-reflected access for engine bench tests.
+	friend struct FVehicleEngineTestProbe;
 
 public:	
 	// Sets default values for this component's properties
@@ -166,24 +166,22 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboSpool() { return State.TurboSpool; }
 
-	/** Compatibility getter. V1.5, V2 and Dual Volume return manifold gauge pressure in bar. */
+	/** Compatibility getter for manifold gauge pressure in bar. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboPressure() { return State.TurboPressure; }
 
-	/** Intake manifold gauge pressure in bar. Legacy returns its historical combined pressure estimate. */
+	/** Intake manifold gauge pressure in bar. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetIntakeManifoldPressure()
 	{
-		return State.DualVolumeTurbo.bActive || State.TurboV15.bActive ? State.TurboPressure : FMath::Max(-1.f, State.TurboPressure);
+		return State.TurboPressure;
 	}
 
-	/** Gauge pressure in bar upstream of the throttle. V1.5 estimates it from shaft speed. Legacy uses positive boost. */
+	/** Estimated gauge pressure in bar upstream of the throttle. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboChargePressure()
 	{
-		if (State.DualVolumeTurbo.bActive) return State.DualVolumeTurbo.ChargeBoost;
-		if (State.TurboV15.bActive) return State.TurboV15.CompressorBoost;
-		return State.TurboV2.bActive ? State.TurboV2.ChargeBoost : FMath::Max(0.f, State.TurboPressure);
+		return State.Turbo.CompressorBoost;
 	}
 
 	/**
@@ -214,8 +212,6 @@ public:
 private:
 	void SubmitRuntimeSettings();
 	float GetRatedTurboTorque() const;
-	mutable FVehicleTurboV2Calibration RatedTurboCalibration;
-	mutable FVehicleDualVolumeTurboCalibration RatedDualVolumeCalibration;
 	mutable TOptional<float> RatedTurboTorque;
 	float RequestedP1MotorTorque = 0.f; // Game-thread command value; a delayed result must not undo a setter.
 };

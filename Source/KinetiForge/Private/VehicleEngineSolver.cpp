@@ -3,43 +3,120 @@
 #include "VehicleEngineSolver.h"
 #include "VehicleUtilities.h"
 #include "VehicleDrivetrainMath.h"
-#include "VehicleDualVolumeTurboSolver.h"
-#include "VehicleTurboV15Solver.h"
-#include "VehicleTurboV2Solver.h"
+#include "VehicleTurboSolver.h"
 
 #include <cmath>
 
 namespace
 {
-	float CalculateV15MaxTorque(const FVehicleEngineParameters& Parameters, const FVehicleEngineTurboConfig& TurboConfig,
+	template <typename FEvaluate>
+	float FindTorquePeakOnSegment(const FEvaluate& Evaluate)
+	{
+		const double Left = Evaluate(0.);
+		const double First = Evaluate(1. / 3.);
+		const double Second = Evaluate(2. / 3.);
+		const double Right = Evaluate(1.);
+		float Peak = static_cast<float>(FMath::Max(Left, Right));
+
+		// In this segment torque is at most cubic. Fit its derivative using four
+		// equally spaced evaluations, then check any stationary points inside it.
+		const double FirstDifference = First - Left;
+		const double SecondDifference = Second - First - FirstDifference;
+		const double ThirdDifference = Right - Second - (Second - First) - SecondDifference;
+		const double A = ThirdDifference / 2.;
+		const double B = SecondDifference - ThirdDifference;
+		const double C = FirstDifference - SecondDifference / 2. + ThirdDifference / 3.;
+		const auto Check = [&](double Sample)
+		{
+			if (Sample > 0. && Sample < 3.) Peak = FMath::Max(Peak, Evaluate(Sample / 3.));
+		};
+		if (FMath::IsNearlyZero(A))
+		{
+			if (!FMath::IsNearlyZero(B)) Check(-C / B);
+		}
+		else
+		{
+			const double Discriminant = B * B - 4. * A * C;
+			if (Discriminant >= 0.)
+			{
+				const double Root = std::sqrt(Discriminant);
+				Check((-B - Root) / (2. * A));
+				Check((-B + Root) / (2. * A));
+			}
+		}
+		return Peak;
+	}
+
+	float CalculateBoostedMaxTorque(const FVehicleEngineParameters& Parameters, const FVehicleEngineTurboConfig& TurboConfig,
 		const FVehicleLUT<32>& TorqueLUT)
 	{
 		const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
 		const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
 		const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
-		const bool bEnabled = VehicleTurboV15::IsEnabled(TurboConfig);
 		const auto TorqueAtRPM = [&](float RPM)
 		{
 			const float BaseTorque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
-			if (!bEnabled) return BaseTorque;
 			const float MechanicalLoss = Parameters.StartFriction + RPM * Parameters.FrictionCoefficient;
-			const float Boost = VehicleTurboV15::SteadyManifoldBoost(TurboConfig, RPM);
-			return (BaseTorque + MechanicalLoss) * VehicleTurboV15::TorqueMultiplier(TurboConfig, Boost) - MechanicalLoss;
+			const float Boost = VehicleTurbo::SteadyManifoldBoost(TurboConfig, RPM);
+			return VehicleTurbo::ApplyBoostToTorque(TurboConfig, BaseTorque + MechanicalLoss, Boost) - MechanicalLoss;
 		};
-		float Peak = bEnabled ? TorqueAtRPM(FMath::Clamp(TurboConfig.FullBoostRPM, IdleRPM, MaxRPM)) : 0.f;
+
+		TArray<float, TInlineAllocator<128>> Breakpoints;
 		for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
 		{
-			const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
-			Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
+			Breakpoints.Add(FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1)));
 		}
-		if (bEnabled && TurboConfig.V15.BakedPressureCurve.IsSet())
+		const auto AddBreakpoint = [&](float RPM)
 		{
-			const int32 LastSample = TurboConfig.V15.BakedPressureCurve->Num() - 1;
-			for (int32 Index = 1; Index < LastSample; ++Index)
+			if (RPM > IdleRPM && RPM < MaxRPM) Breakpoints.Add(RPM);
+		};
+		AddBreakpoint(TurboConfig.FullBoostRPM);
+
+		const auto& PressureCurve = TurboConfig.BakedPressureCurve;
+		if (PressureCurve.IsSet())
+		{
+			const int32 Last = PressureCurve->Num() - 1;
+			for (int32 Index = 1; Index <= Last; ++Index)
 			{
-				const float RPM = TurboConfig.FullBoostRPM * (static_cast<float>(Index) / LastSample);
-				if (RPM > IdleRPM && RPM < MaxRPM) Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
+				const auto AddRotorBreakpoint = [&](float Sample)
+				{
+					AddBreakpoint(VehicleTurbo::RPMForFullPedalRotor(TurboConfig, Sample / Last));
+				};
+				AddRotorBreakpoint(static_cast<float>(Index));
+				const float Left = PressureCurve->GetSample(Index - 1);
+				const float Right = PressureCurve->GetSample(Index);
+				for (const float Limit : {0.f, 1.f})
+				{
+					if (Limit > FMath::Min(Left, Right) && Limit < FMath::Max(Left, Right))
+					{
+						AddRotorBreakpoint(Index - 1 + (Limit - Left) / (Right - Left));
+					}
+				}
 			}
+		}
+		Breakpoints.Sort();
+
+		float Peak = TorqueAtRPM(IdleRPM);
+		for (int32 Index = 1; Index < Breakpoints.Num(); ++Index)
+		{
+			const float Low = Breakpoints[Index - 1];
+			const float High = Breakpoints[Index];
+			if (Low == High) continue;
+
+			// A custom pressure segment is linear in shaft speed. The engine
+			// torque ramp on that same interval is quadratic in shaft speed.
+			const bool bUseRotor = PressureCurve.IsSet() && High <= TurboConfig.FullBoostRPM
+				&& FMath::IsFinite(PressureCurve->FastEval(
+					VehicleTurbo::FullPedalRotorTarget(TurboConfig, (Low + High) * 0.5f)).Value);
+			const double Start = bUseRotor ? VehicleTurbo::FullPedalRotorTarget(TurboConfig, Low) : Low;
+			const double End = bUseRotor ? VehicleTurbo::FullPedalRotorTarget(TurboConfig, High) : High;
+			Peak = FMath::Max(Peak, FindTorquePeakOnSegment([&](double Alpha)
+			{
+				if (Alpha == 0.) return TorqueAtRPM(Low);
+				if (Alpha == 1.) return TorqueAtRPM(High);
+				const float Sample = static_cast<float>(FMath::Lerp(Start, End, Alpha));
+				return TorqueAtRPM(bUseRotor ? VehicleTurbo::RPMForFullPedalRotor(TurboConfig, Sample) : Sample);
+			}));
 		}
 		return FMath::Max(0.f, Peak);
 	}
@@ -65,81 +142,10 @@ FVehicleEngineParameters FVehicleEngineParameters::FromConfig(const FVehicleNatu
 }
 
 float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
-	const FVehicleEngineTurboConfig& TurboConfig)
+	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT)
 {
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
-	{
-		return CalculateV15MaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f));
-	}
-	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
-	{
-		FVehicleDualVolumeTurboCalibration Calibration;
-		return CalculateDualVolumeMaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f), Calibration);
-	}
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
-	{
-		FVehicleTurboV2Calibration Calibration;
-		return CalculateMaxTorque(Parameters, TurboConfig, FVehicleLUT<32>(1.f), Calibration);
-	}
-	const float TurboBoost = FMath::Max(0.f, TurboConfig.MaxBoostPressure * TurboConfig.BoostEfficiency);
-	return Parameters.MaxEngineTorque * (1.f + TurboBoost);
-}
-
-float FVehicleEngineSolver::CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
-	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
-	FVehicleTurboV2Calibration& TurboCalibration)
-{
-	if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
-	{
-		return CalculateV15MaxTorque(Parameters, TurboConfig, TorqueLUT);
-	}
-	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
-	{
-		FVehicleDualVolumeTurboCalibration Calibration;
-		return CalculateDualVolumeMaxTorque(Parameters, TurboConfig, TorqueLUT, Calibration);
-	}
-	if (TurboConfig.TurboModel != EVehicleTurboModel::V2) return CalculateMaxTorque(Parameters, TurboConfig);
-	const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, Parameters.EngineIdleRPM, TurboCalibration);
-	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
-	const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
-	const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
-	const auto TorqueAtRPM = [&](float RPM)
-	{
-		const float ChargeBoost = VehicleTurboV2::SteadyChargeBoost(Calibration, RPM);
-		const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, RPM, 1.f, ChargeBoost);
-		return Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value * (1.f + BoostGain);
-	};
-	float Peak = TorqueAtRPM(FMath::Clamp(Calibration.FullRPM, IdleRPM, MaxRPM));
-	for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
-	{
-		const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
-		Peak = FMath::Max(Peak, TorqueAtRPM(RPM));
-	}
-	return FMath::Max(0.f, Peak);
-}
-
-float FVehicleEngineSolver::CalculateDualVolumeMaxTorque(const FVehicleEngineParameters& Parameters,
-	const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
-	FVehicleDualVolumeTurboCalibration& TurboCalibration)
-{
-	const auto& Calibration = VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM,
-		TurboCalibration);
-	const float IdleRPM = FMath::Max(0.f, Parameters.EngineIdleRPM);
-	const float MaxRPM = FMath::Max(IdleRPM, Parameters.EngineMaxRPM);
-	const FVector2f CurveRPM(Parameters.EngineIdleRPM, Parameters.EngineMaxRPM);
-	float Peak = 0.f;
-	for (int32 Index = 0; Index < TorqueLUT.Num(); ++Index)
-	{
-		const float RPM = FMath::Lerp(IdleRPM, MaxRPM, static_cast<float>(Index) / (TorqueLUT.Num() - 1));
-		const auto Point = VehicleDualVolumeTurbo::SteadyOperatingPoint(Calibration, RPM);
-		const float Charge = Point.ChargeRatio;
-		const float Torque = Parameters.MaxEngineTorque * TorqueLUT.FastEval(RPM, CurveRPM).Value;
-		const float MechFriction = Parameters.StartFriction + Parameters.FrictionCoefficient * RPM;
-		const float Net = (Torque + MechFriction) * FMath::Min(Charge, 1.f) - MechFriction - Point.PumpingTorque
-			+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f);
-		Peak = FMath::Max(Peak, Net);
-	}
-	return Peak;
+	if (!VehicleTurbo::IsEnabled(TurboConfig)) return FMath::Max(0.f, Parameters.MaxEngineTorque);
+	return CalculateBoostedMaxTorque(Parameters, TurboConfig, TorqueLUT);
 }
 
 void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Parameters,
@@ -169,213 +175,20 @@ void FVehicleEngineSolver::EngineAcceleration(const FVehicleEngineParameters& Pa
 	// no combustion, no torque
 	IndicatedTorque *= bCombustion;
 
-	/********************* Turbo Charging Logic *********************/
-
-	if (TurboConfig.TurboModel != EVehicleTurboModel::DualVolume) State.DualVolumeTurbo.bActive = false;
-	if (TurboConfig.TurboModel != EVehicleTurboModel::V15 && State.TurboV15.bActive)
+	auto& Turbo = State.Turbo;
+	State.bIsAntiLagTriggered = false;
+	if (VehicleTurbo::IsEnabled(TurboConfig))
 	{
-		State.TurboV15 = {};
-		State.bIsTurboBlowingOff = false;
-	}
-	if (TurboConfig.TurboModel == EVehicleTurboModel::DualVolume)
-	{
-		State.TurboV2.bActive = false;
-		State.bIsAntiLagTriggered = false;
-		auto& Turbo = State.DualVolumeTurbo;
-		if (TurboConfig.MaxBoostPressure > 0.f && FMath::IsFinite(TurboConfig.MaxBoostPressure)
-			&& VehicleDualVolumeTurbo::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Turbo.Calibration).bValid)
-		{
-			// The calibrated idle bypass supplies air with the main throttle shut. The idle
-			// controller's torque request can jump as RPM crosses idle and is not pedal travel.
-			VehicleDualVolumeTurbo::Advance(Turbo, AbsolutRPM, State.RawThrottleInput, bCombustion, DeltaTime,
-				bShouldTriggerTurboBlowOffCallback);
-			State.bIsTurboBlowingOff = Turbo.bVenting;
-			State.TurboPressure = VehicleDualVolumeTurbo::ManifoldBoost(Turbo);
-			State.TurboSpool = VehicleDualVolumeTurbo::RatedSpeedFraction(Turbo);
-			const float Charge = VehicleDualVolumeTurbo::ChargeRatio(Turbo);
-			const float Torque = Parameters.MaxEngineTorque * TorqueLUT_Value;
-			FrictionTorque = MechFriction + Turbo.PumpingTorque;
-			IndicatedTorque = bCombustion ? (MechFriction + Torque) * FMath::Min(Charge, 1.f)
-				+ Torque * TurboConfig.BoostEfficiency * FMath::Max(0.f, Charge - 1.f) : 0.f;
-		}
-		else
-		{
-			Turbo.bActive = false;
-			State.TurboPressure = State.TurboSpool = 0.f;
-			State.bIsTurboBlowingOff = false;
-		}
-	}
-	else if (TurboConfig.TurboModel == EVehicleTurboModel::V15)
-	{
-		State.TurboV2.bActive = false;
-		State.bIsAntiLagTriggered = false;
-		auto& Turbo = State.TurboV15;
-		if (VehicleTurboV15::IsEnabled(TurboConfig))
-		{
-			Turbo.bActive = true;
-			VehicleTurboV15::Advance(TurboConfig, Turbo, Parameters.EngineIdleRPM, AbsolutRPM,
-				State.RawThrottleInput, bCombustion, DeltaTime);
-			IndicatedTorque *= VehicleTurboV15::TorqueMultiplier(TurboConfig, Turbo.ManifoldBoost);
-		}
-		else
-		{
-			Turbo = {};
-		}
-		State.TurboSpool = Turbo.Rotor;
-		State.TurboPressure = Turbo.ManifoldBoost;
-		State.bIsTurboBlowingOff = false;
-	}
-	else if (TurboConfig.TurboModel == EVehicleTurboModel::V2)
-	{
-		FVehicleTurboV2State& Turbo = State.TurboV2;
-		State.bIsAntiLagTriggered = false;
-		if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && FMath::IsFinite(TurboConfig.MaxBoostPressure))
-		{
-			const auto& Calibration = VehicleTurboV2::Calibrate(TurboConfig, Parameters.EngineIdleRPM, Turbo.Calibration);
-			const float Throttle = VehicleTurboV2::EffectiveThrottle(State);
-			if (!Turbo.bActive)
-			{
-				// Start a different model with bounded values from the current published state.
-				Turbo.Rotor = FMath::Clamp(State.TurboSpool, 0.f, 1.f);
-				Turbo.ChargeBoost = FMath::Clamp(State.TurboPressure, 0.f, Calibration.TargetBoost);
-				Turbo.AntiLagTimeRemaining = 0.f;
-				Turbo.PreviousThrottle = Throttle;
-				Turbo.ThrottleBeforeLift = Throttle;
-				State.bIsTurboBlowingOff = false;
-				Turbo.bActive = true;
-			}
-			const auto AntiLag = VehicleTurboV2::UpdateAntiLag(TurboConfig, State, AbsolutRPM, DeltaTime);
-			State.bIsAntiLagTriggered = AntiLag.TargetRotor > 0.f;
-			VehicleTurboV2::Advance(Calibration, Turbo, AbsolutRPM, Throttle, bCombustion, DeltaTime,
-				State.bIsTurboBlowingOff, bShouldTriggerTurboBlowOffCallback, AntiLag);
-			State.TurboSpool = FMath::Clamp(Turbo.Rotor, 0.f, 1.f);
-			State.TurboPressure = VehicleTurboV2::ManifoldPressure(Calibration, AbsolutRPM, Throttle, Turbo.ChargeBoost);
-			const float BoostGain = VehicleTurboV2::TorqueGain(Calibration, TurboConfig, AbsolutRPM, Throttle, Turbo.ChargeBoost);
-			IndicatedTorque += bCombustion * Parameters.MaxEngineTorque * TorqueLUT_Value * BoostGain;
-		}
-		else
-		{
-			Turbo.bActive = false;
-			State.TurboSpool = 0.f;
-			State.TurboPressure = 0.f;
-			State.bIsTurboBlowingOff = false;
-		}
-	}
-	else if (TurboConfig.MaxBoostPressure > SMALL_NUMBER && Parameters.EngineIdleRPM > 0.f)
-	{
-		State.TurboV2.bActive = false;
-		float RPMFactor = FMath::GetMappedRangeValueClamped(
-			FVector2f(0.f, TurboConfig.FullBoostRPM),
-			FVector2f(0.0f, 1.0f),
-			AbsolutRPM
-		);
-
-		float TargetSpool = RPMFactor * State.RealThrottle;
-
-		float MinSpoolForPositiveBoost = (TurboConfig.FullBoostRPM > SMALL_NUMBER) ? TurboConfig.SpoolStartRPM / TurboConfig.FullBoostRPM : 0.f;
-
-		// if blow off valve closed or antt-lag triggered, interp speed = 3.f / TurboConfig.SpoolUpDuration;
-		// else, interp speed = 3.f / TurboConfig.PressureDecayDuration
-		float SpoolInterpSpeed = 0.f;
-
-		// if throttle is released, blow off valve is open, target vacuum will be 0.0
-		// other wise it will be related to throttle input(smaller imput -> more vacuum)
-		float ManifoldVacuum = 0.f;
-
-		State.bIsAntiLagTriggered = TurboConfig.bEnableAntiLag
-			&& State.OperationMode == EVehicleEngineOperationMode::On && State.bSpark
-			&& TargetSpool < State.TurboSpool
-			&& AbsolutRPM > TurboConfig.AntiLagMinRPM
-			&& State.TurboSpool > MinSpoolForPositiveBoost;
-
-		// if throttle input is too small, blow off valve will be opened
-		// if anti-lag is triggered, the valve should not be open
-		bool bIsBlowOffValveOpen = State.RawThrottleInput <= SMALL_NUMBER && !State.bIsAntiLagTriggered;
-
-		if (bIsBlowOffValveOpen)
-		{
-			SpoolInterpSpeed = (TurboConfig.PressureDecayDuration > SMALL_NUMBER) ? 3.f / TurboConfig.PressureDecayDuration : 0.f;
-
-			// if blowing off not marked and turbo spinning fast
-			if (!State.bIsTurboBlowingOff && State.TurboSpool > MinSpoolForPositiveBoost)
-			{
-				// trigger blow off callbacks in next game tick
-				State.bIsTurboBlowingOff = true;
-				bShouldTriggerTurboBlowOffCallback = true;
-			}
-		}
-		else
-		{
-			State.bIsTurboBlowingOff = false;
-
-			// if throttle is hit, blow off valve close
-			SpoolInterpSpeed = (TurboConfig.SpoolUpDuration > SMALL_NUMBER) ? 3.f / TurboConfig.SpoolUpDuration : 0.f;
-
-			const float StaticIntakeRestriction = FMath::GetMappedRangeValueClamped(
-				FVector2f(0.f, Parameters.EngineIdleRPM),
-				FVector2f(0.f, TurboConfig.StaticIntakeRestriction),
-				State.EngineRPM
-			);
-
-			if (State.bIsAntiLagTriggered)
-			{
-				float ALS_TargetSpool = FMath::Sqrt(TurboConfig.AntiLagTargetPressureRatio);
-				TargetSpool = FMath::Min(State.TurboSpool, ALS_TargetSpool);
-			}
-			else
-			{
-				// if the turbo rpm is too low, the intake will have restriction
-				// we estimate the max restriction as vacuum pressure
-				float CurrentIntakeRestriction = FMath::GetMappedRangeValueClamped(
-					FVector2f(0.f, MinSpoolForPositiveBoost),
-					FVector2f(StaticIntakeRestriction, 0.f),
-					State.TurboSpool
-				);
-
-				ManifoldVacuum = FMath::Lerp(StaticIntakeRestriction, CurrentIntakeRestriction, State.RawThrottleInput);
-			}
-		}
-
-		// get spool
-		State.TurboSpool = FMath::FInterpTo(
-			State.TurboSpool,
-			TargetSpool,
-			DeltaTime,
-			SpoolInterpSpeed
-		);
-
-		// get turbo boost
-		State.TurboSpool = FMath::Clamp(State.TurboSpool, 0.f, 1.f);
-		float SpoolSqr = State.TurboSpool * State.TurboSpool;
-		float CurrentBoost = FMath::GetMappedRangeValueClamped(
-			FVector2f(MinSpoolForPositiveBoost * MinSpoolForPositiveBoost, 1.f),
-			FVector2f(0.0f, TurboConfig.MaxBoostPressure),
-			SpoolSqr
-		);
-
-		// get target pressure and get current pressure
-		float TargetPressure = CurrentBoost + ManifoldVacuum;
-		float PressureBuildSpeed = 3.f / 0.1f; // 3 / PressureBuildTime
-		State.TurboPressure = FMath::FInterpTo(
-			State.TurboPressure,
-			TargetPressure,
-			DeltaTime,
-			PressureBuildSpeed
-		);
-
-		//get indicated torque
-		float TorqueMultiplier = 1.f + State.TurboPressure * TurboConfig.BoostEfficiency;
-		IndicatedTorque *= FMath::Max(SMALL_NUMBER, TorqueMultiplier);
+		VehicleTurbo::Advance(TurboConfig, State, Parameters.EngineIdleRPM, AbsolutRPM,
+			bCombustion, DeltaTime, bShouldTriggerTurboBlowOffCallback);
+		IndicatedTorque = VehicleTurbo::ApplyBoostToTorque(TurboConfig, IndicatedTorque, Turbo.ManifoldBoost);
 	}
 	else
 	{
-		State.TurboV2.bActive = false;
-		// clear all cache if not turbo charged
-		State.bIsTurboBlowingOff = false;
-		State.bIsAntiLagTriggered = false;
-		State.TurboPressure *= 0.9f;
-		State.TurboSpool *= 0.9f;
+		Turbo = {};
 	}
+	State.TurboSpool = Turbo.Rotor;
+	State.TurboPressure = Turbo.ManifoldBoost;
 
 	/*************** Calculation of Angular Velocity ***************/
 
@@ -412,11 +225,9 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 	const float AbsoluteRPM = FMath::Abs(State.EngineRPM);
 	const float NormalizedRPM = VehicleDrivetrainMath::DivideOrDefault(AbsoluteRPM, FMath::Max(0.f, Parameters.EngineMaxRPM));
 	const float CylinderLoad = NormalizedRPM * FMath::Clamp(State.RealThrottle, 0.f, 1.f);
-	const bool bLegacyAntiLag = State.bIsAntiLagTriggered && !State.TurboV2.bActive;
 	const bool bCylinderCombustion = State.bFuelInjection && State.bSpark;
 
-	// Legacy ALS contributes directly to the exhaust, independently of cylinder injection.
-	float UnburntFuelFlow = bLegacyAntiLag ? FMath::Square(State.TurboSpool) : 0.f;
+	float UnburntFuelFlow = State.Turbo.AntiLagExhaust;
 	if (State.bFuelInjection)
 	{
 		const bool bIsDecelerating = State.EffectiveTorque < 0.f
@@ -438,8 +249,7 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 		+ UnburntFuelRate * FuelFillTime;
 
 	const float CylinderHeat = bCylinderCombustion ? CylinderLoad : 0.f;
-	const float AntiLagHeat = State.TurboV2.bActive ? State.TurboV2.AntiLagExhaust : 0.f;
-	const float TargetHeat = FMath::Clamp(CylinderHeat + AntiLagHeat, 0.f, 1.f);
+	const float TargetHeat = FMath::Clamp(CylinderHeat + State.Turbo.AntiLagExhaust, 0.f, 1.f);
 	const float HeatRate = TargetHeat > State.ExhaustHeat ? ExhaustConfig.HeatUpRate : ExhaustConfig.CoolDownRate;
 	const float HeatAlpha = HeatRate > 0.f ? -std::expm1(-HeatRate * DeltaTime) : 1.f;
 	State.ExhaustHeat = FMath::Lerp(State.ExhaustHeat, TargetHeat, HeatAlpha);

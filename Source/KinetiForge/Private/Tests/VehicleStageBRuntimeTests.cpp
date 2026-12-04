@@ -214,17 +214,24 @@ bool FVehicleEngineRuntimeStateTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Removing the external cut restores spark without starting another limiter hold"), PinAndStep(Redline));
 	}
 
-	FVehicleEngineTurboConfig BlowerTurboConfig;
-	BlowerTurboConfig.MaxBoostPressure = 1.f;
-	BlowerTurboConfig.FullBoostRPM = 3500.f;
-	BlowerTurboConfig.SpoolStartRPM = 1200.f;
+	FVehicleEngineTurboConfig BoostConfig;
+	BoostConfig.MaxBoostPressure = 1.f;
 	FVehicleEngineSimState TurboState;
+	TurboState.RawThrottleInput = TurboState.RealThrottle = 1.f;
+	TurboState.bFuelInjection = TurboState.bSpark = true;
+	bTurboEvent = false;
+	for (int32 Step = 0; Step < 100; ++Step)
+	{
+		TurboState.EngineRPM = 3000.f;
+		TurboState.EngineAngularVelocity = 3000.f * PI / 30.f;
+		FVehicleEngineSolver::EngineAcceleration(ParametersValue, BoostConfig, TorqueLUT,
+			TurboState, 0.01f, bTurboEvent);
+	}
+	TestFalse(TEXT("Building boost does not emit a blow-off event"), bTurboEvent);
 	TurboState.EngineRPM = 3000.f;
 	TurboState.EngineAngularVelocity = 3000.f * PI / 30.f;
-	TurboState.TurboSpool = 0.8f;
-	TurboState.RawThrottleInput = 0.f;
-	TurboState.RealThrottle = 0.f;
-	FVehicleEngineSolver::EngineAcceleration(ParametersValue, BlowerTurboConfig, TorqueLUT,
+	TurboState.RawThrottleInput = TurboState.RealThrottle = 0.f;
+	FVehicleEngineSolver::EngineAcceleration(ParametersValue, BoostConfig, TorqueLUT,
 		TurboState, 0.01f, bTurboEvent);
 	TestTrue(TEXT("Turbo acceleration marks blow-off event for component Tick"), bTurboEvent);
 

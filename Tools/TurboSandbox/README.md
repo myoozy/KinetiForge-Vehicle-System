@@ -20,34 +20,11 @@ Open `index.html` in a browser. It runs locally without dependencies or a server
 - The high-speed test reports the steady full-throttle manifold gauge pressure supported by the compressor at its shaft-speed limit and the selected engine RPM. The live engine also needs sufficient turbine power to sustain this point. Changing the flow scale or boost request can change the measured rise time.
 - **用实物压气机图上的一点标定** provides another way to set the same flow scale. Read corrected flow and pressure ratio from the map speed line chosen as the analytic curve's rated speed. The current zero-flow pressure ratio sets the rest of the curve. One working point anchors the curve locally.
 
-## Tuning the turbo in Unreal
-
-`BP_TCR` uses **Dual Volume** on the engine component in `BP_TCREngine`. Set **Boost Target (bar)** and try a full-throttle pull under load. **Compressor Flow Capacity** is the first adjustment when the car runs out of boost near redline. The other hardware settings below are under **Advanced**.
-
-| What you see | Setting to try |
-| --- | --- |
-| Boost drops near redline and the shaft is at 100% | Increase **Compressor Flow Capacity (kg/s)**. The reference value is the airflow at maximum shaft speed with equal inlet and outlet pressures. |
-| The turbo struggles to build boost at lower RPM even after holding full throttle | Try a smaller **Turbine Equivalent Diameter (mm)**. This raises exhaust backpressure and can improve turbine drive at lower flow. |
-| The turbo reaches the desired boost eventually but takes too long to respond | Try lowering **Rotor Energy at Max Speed (kJ)**. Less stored energy also makes the shaft slow down faster during a shift. |
-
-- **Rotor Coast Time (95%)** sets the time for shaft speed to fall from 100% to 5% under bearing drag alone. The solver uses this time and the rated rotor energy to calculate bearing loss.
-- **Blow-Off Vent Time (95%)** sizes the valve from the charge pipe volume and **Boost Target**. The reference starts at target gauge pressure and ends at 5% of that pressure with the valve fully open and the pipe isolated. During a lift the valve follows its opening pressure difference and the pipe still exchanges air with the engine and compressor. Set the time to zero to disable the valve.
-- **Wastegate Full Closure Error** sets the boost shortfall that fully closes the wastegate through proportional control alone. **Wastegate Integral Time** sets how long the integral term takes to match the proportional term at constant error. A zero integral time uses proportional control alone.
-- **Equivalent Diameter** fields under **Advanced** specify the effective throttle, turbine and wastegate openings in millimetres. These are diameters of circular openings with the same area.
-
-Read `GetIntakeManifoldPressure` for engine boost after the throttle, `GetTurboChargePressure` for boost in the pipe before it, and `GetTurboSpool` for shaft speed as a fraction of the maximum. Both pressure getters return gauge bar. A loaded pull shows steady boost capacity, and a short cut or lift followed by full pedal shows how quickly the turbo recovers.
-
-The TCR example uses a compressor flow capacity of 0.55 kg/s and a zero-flow pressure ratio of 3.6 to support its 1.5 bar target at high RPM. These are example settings for the analytic compressor curve. The fixed-RPM solver bench reached the target at 4,000, 5,000, 6,000, 6,500, and 6,900 RPM with time to build boost at each point.
-
-In the C++ model, the intake pipe stores air. Manifold pressure follows the balance between throttle flow and cylinder airflow. The exhaust stores gas and energy, so existing gas and airflow from the moving pistons can drive the turbine briefly during spark or fuel cut. Dual Volume runs without anti-lag. Use the browser sandbox to explore tuning trends. It uses an earlier intake and exhaust approximation, so its fitted settings can give different results in Unreal.
-
-At idle, the calibrated bypass supplies air with the pedal released. The manifold can show vacuum while the pipe stays near atmospheric pressure. During a lift, the blow-off valve vents toward its opening pressure difference, up to the flow its area can pass.
-
 The clock advances in fixed 1 ms increments, with real-time pacing while the tab is active. The plot records a point every 4 ms, retains 16 seconds, and includes the latest state. Use the lower chart to inspect torque, engine RPM, relative rotor speed, or BOV opening. Each rotor trace uses its own model's reference speed.
 
 ## Models
 
-- **V2 reference (dashed)** is a JavaScript port of the current C++ air path, calibration, BOV, and shaft/charge-pipe solver with ALS off. It uses the sandbox's simplified engine and 1 ms outer step. It is a pressure and shaft reference, rather than a full Unreal vehicle replay.
+- **V2 reference (dashed)** is a JavaScript port of the retired C++ air path, calibration, BOV, and shaft/charge-pipe solver with ALS off. It uses the sandbox's simplified engine and 1 ms outer step. It is a pressure and shaft reference, rather than a full Unreal vehicle replay.
 - **Dual volume (solid)** evolves intake pipe and manifold pressure separately. A compressible effective orifice transfers mass between them. A pressure-difference-operated BOV vents the pipe. The shaft state is its stored energy, driven by estimated turbine power and reduced by compressor work and bearing loss. The wastegate uses manifold pressure feedback with the pedal scaling the boost request. Cylinder charge determines combustion torque.
 
 The bench uses the running C++ engine's RPM-dependent friction, throttle-dependent pumping loss and timed spark cut. The minimum cut time starts at the first step above redline. Spark resumes once that time has elapsed and RPM is at or below redline. The bench uses a flat naturally aspirated torque curve, a simple idle floor, and an external bench load instead of the vehicle's drivetrain and road load.
@@ -74,4 +51,10 @@ In the browser's dual-volume model, pedal position requests torque between the i
 
 Let `r` be engine RPM divided by **全增压参考引擎转速** and `u` be pedal position. Both default traces use `min(1, r) * sqrt(u)`. **先乘后限** uses `min(1, r * sqrt(u))`. **原轴速目标** uses `min(r, sqrt(u))`. **气流估算** scales the capped RPM ratio by relative throttle airflow before applying the `sqrt(u)` limit. Rotor speed approaches each target using the existing rise or coast time.
 
-In Unreal, select **V1.5 (Experimental)** under the engine component's **Turbo Model** and set **Boost Target (bar)** above zero. It uses the browser's **按踏板限增压** shaft target, `sqrt(clamp(RPM / FullBoostRPM, 0, 1) * pedal * exhaustDrive)`. With the default square pressure curve, steady full-pedal boost rises linearly up to FullBoostRPM. **Exhaust Drive Response Time** controls exhaust-drive T95. **Pressure Build Duration** controls the manifold T95 and **Rotor Coast Duration** controls shaft coast. Edit **Pressure Curve** inline or assign a Curve Float asset. The component samples the curve at 32 evenly spaced shaft speeds from 0 to 1 for the physics solver. **GetTurboChargePressure** reports the outlet estimate from actual shaft speed. Legacy is the default turbo selection.
+## Tuning the turbo in Unreal
+
+On `BP_TCREngine` or another engine component, set **Boost Target (bar)** above zero. The Unreal solver uses the browser's **按踏板限增压** shaft target, `sqrt(clamp(RPM / FullBoostRPM, 0, 1) * pedal * exhaustDrive)`. With the default square pressure curve, steady full-pedal boost rises linearly up to FullBoostRPM. **Exhaust Drive Response Time** controls exhaust-drive T95. **Pressure Build Duration** controls the manifold T95 and **Rotor Coast Duration** controls shaft coast. Edit **Pressure Curve** inline or assign a Curve Float asset. The component samples the curve at 32 evenly spaced shaft speeds from 0 to 1 for the physics solver. **GetTurboChargePressure** reports the outlet estimate from actual shaft speed.
+
+In Unreal, **Enable Anti-Lag** lets the turbo retain shaft speed for a configurable time after a loaded pull. **Anti-Lag Target Pressure Ratio** uses the pressure curve to select a shaft target, capped at the speed earned before release. Spark cut cancels the request. The manifold still follows the pedal, so it can go into vacuum while anti-lag holds shaft speed.
+
+The turbo can send the existing Blueprint blow-off event for audio. **Blow-Off Release Pedal** sets the position the driver crosses on release, and **Blow-Off Minimum Charge Pressure** sets the minimum estimated outlet pressure at that instant. The defaults use a fully released pedal and any positive outlet pressure. Bind the audio clip to **Bind Event to On Turbo Blow Off**. Each release can trigger one clip, and the clip can contain a sequence of flutter sounds. **Enable Blow-Off Event** controls the audio event independently of the pressure and shaft simulation.
