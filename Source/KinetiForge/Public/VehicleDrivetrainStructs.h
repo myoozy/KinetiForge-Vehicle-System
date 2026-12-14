@@ -105,6 +105,10 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", DisplayName = "Boost Target (bar)"))
 	float MaxBoostPressure = 0.f;
 
+	/** Steady full-pedal RPM where positive boost starts. The shaft can spin below this speed. Set to zero for a ramp from rest. Keep below Full Boost RPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0"))
+	float BoostStartRPM = 1200.f;
+
 	/** RPM at which sustained full pedal targets full shaft speed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0"))
 	float FullBoostRPM = 3500.f;
@@ -124,10 +128,10 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float BoostEfficiency = 0.7f;
 
 	/**
-	 * Time in seconds for manifold pressure to reach 95% of a change toward a fixed target. Applies to pressure rise and fall.
+	 * Seconds to complete 95% of a manifold pressure change. Applies to both rising and falling pressure.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s"))
-	float PressureBuildDuration = 0.1f;
+	float PressureResponseTime = 0.1f;
 
 	/**
 	 * Time in seconds for the rotor to lose 95% of its starting speed under bearing drag alone.
@@ -140,7 +144,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", UIMax = "0.25", Units = "s"))
 	float ExhaustDriveResponseTime = 0.05f;
 
-	/** Maps normalized shaft speed to a fraction of maximum boost. The endpoints are pinned at (0, 0) and (1, 1). An empty curve uses squared shaft speed. */
+	/** Maps effective shaft speed above boost onset to a fraction of maximum boost. The endpoints are pinned at (0, 0) and (1, 1). An empty curve uses squared effective speed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo")
 	FRuntimeFloatCurve PressureCurve;
 
@@ -200,8 +204,23 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float BlowOffMinimumChargePressure = 0.f;
 
 	/** Bake the authored pressure curve on the game thread before passing it to the solver. */
+	void PostSerialize(const FArchive& Ar);
 	void BakePressureCurve();
+
+	// Load-only fields. A negative sentinel distinguishes missing tags from explicit zeroes.
+	UPROPERTY()
+	float SpoolStartRPM_DEPRECATED = -1.f;
+
+	UPROPERTY()
+	float PressureBuildDuration_DEPRECATED = -1.f;
+
 	TOptional<FVehicleLUT<32>> BakedPressureCurve;
+};
+
+template<>
+struct TStructOpsTypeTraits<FVehicleEngineTurboConfig> : TStructOpsTypeTraitsBase2<FVehicleEngineTurboConfig>
+{
+	enum { WithPostSerialize = true };
 };
 
 struct FVehicleTurboAntiLagState

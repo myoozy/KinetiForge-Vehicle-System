@@ -5,6 +5,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "UObject/StrongObjectPtr.h"
 #include "VehiclePowerUnitBridge.h"
 
@@ -183,26 +186,29 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The first millisecond of tip-in retains most of the manifold vacuum"),
 		Vacuum < -0.19f && Engine->GetIntakeManifoldPressure() > Vacuum
 		&& Engine->GetIntakeManifoldPressure() < Vacuum + 0.01f);
-	TestTrue(TEXT("The default square curve makes positive outlet head from the first shaft movement"),
-		Engine->GetTurboChargePressure() > 0.f);
-	Hold(0.1f, 1.f, false, TipInRPM);
+	TestTrue(TEXT("Shaft spins before it produces positive boost"),
+		Engine->GetTurboSpool() > 0.f && Engine->GetTurboChargePressure() == 0.f);
+	Hold(0.25f, 1.f, false, TipInRPM);
 	TestTrue(TEXT("Cold tip-in crosses atmospheric pressure"), Engine->GetIntakeManifoldPressure() > 0.f);
 
 	constexpr float LowRPM = 1500.f;
-	const float LowRPMFraction = LowRPM / Turbo.FullBoostRPM;
+	const float LowRPMFraction = (LowRPM - Turbo.BoostStartRPM) / (Turbo.FullBoostRPM - Turbo.BoostStartRPM);
+	Hold(5.f, 1.f, false, Turbo.BoostStartRPM);
+	TestNearlyEqual(TEXT("Full pedal at the configured onset produces no boost"), Engine->GetTurboChargePressure(), 0.f, 0.001f);
 	Hold(5.f, 1.f, false, LowRPM);
-	TestNearlyEqual(TEXT("Below full boost RPM, default steady full-pedal boost is proportional to RPM"),
+	TestNearlyEqual(TEXT("Full-pedal boost rises linearly between onset and full boost RPM"),
 		Engine->GetIntakeManifoldPressure(), Turbo.MaxBoostPressure * LowRPMFraction, 0.001f);
 	Hold(5.f, 0.01f, false, LowRPM);
 	TestNearlyEqual(TEXT("At low RPM the pedal speed scales the RPM-based shaft target"),
-		Engine->GetTurboSpool(), FMath::Sqrt(LowRPMFraction) * FMath::Sqrt(0.01f), 0.001f);
+		Engine->GetTurboSpool(), FMath::Sqrt(LowRPM / Turbo.FullBoostRPM) * FMath::Sqrt(0.01f), 0.001f);
 	Hold(5.f, 0.5f, false, 5500.f);
 	TestNearlyEqual(TEXT("Exhaust drive retains the uncapped RPM ratio independently of pedal"),
 		Engine->GetEngineState().Turbo.ExhaustDriveRatio, 5500.f / Turbo.FullBoostRPM, 0.001f);
 	TestNearlyEqual(TEXT("Half pedal still limits shaft speed above the full boost RPM"),
 		Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f);
+	const float HalfTarget = (0.5f * Turbo.FullBoostRPM - Turbo.BoostStartRPM) / (Turbo.FullBoostRPM - Turbo.BoostStartRPM) - 0.1f;
 	TestNearlyEqual(TEXT("Half pedal uses the boost curve and half of the vacuum reference"),
-		Engine->GetIntakeManifoldPressure(), 0.4f, 0.001f);
+		Engine->GetIntakeManifoldPressure(), HalfTarget, 0.001f);
 	const float HalfPedalRotor = Engine->GetTurboSpool();
 	// Sample before the default exhaust response drains the surplus (within one 120 Hz frame).
 	DynoStep(*Engine, 0.001f, 0.f, false, 5500.f);
@@ -213,8 +219,8 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	Hold(0.1f, 0.5f);
 	TestTrue(TEXT("Half lift lowers manifold pressure without immediately slowing the shaft or its outlet pressure"),
 		Engine->GetTurboSpool() > 0.9f && Engine->GetTurboChargePressure() > 0.8f);
-	TestNearlyEqual(TEXT("Sustained half lift decays 95 percent toward the 0.4 bar target in 100 ms"),
-		Engine->GetIntakeManifoldPressure(), 0.43f, 0.001f);
+	TestNearlyEqual(TEXT("Sustained half lift decays 95 percent toward the partial-pedal target in 100 ms"),
+		Engine->GetIntakeManifoldPressure(), FMath::Lerp(1.f, HalfTarget, 0.95f), 0.001f);
 
 	for (const int32 Rate : {120, 240})
 	{
@@ -258,12 +264,13 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 		&& Settings.TurboConfig.PressureCurve.EditorCurveData.GetNumKeys() == 0
 		&& Settings.TurboConfig.BakedPressureCurve.IsSet()
 		&& Settings.TurboConfig.BakedPressureCurve->Num() == 32);
-	Hold(5.f, 0.5f);
-	const float Fraction = FMath::Lerp(0.25f, 0.5f, (FMath::Sqrt(0.5f) - 0.6f) / 0.2f);
+	const float CurvePedal = FMath::Lerp(Turbo.BoostStartRPM / Turbo.FullBoostRPM, 1.f, FMath::Square(0.7f));
+	Hold(5.f, CurvePedal);
+	const float Fraction = FMath::Lerp(0.25f, 0.5f, (0.7f - 0.6f) / 0.2f);
 	TestTrue(TEXT("Baked asset curve interpolates normalized pressure"),
 		FMath::IsNearlyEqual(Engine->GetTurboChargePressure(), Fraction, 0.001f));
 	TestNearlyEqual(TEXT("The manifold target uses the same baked curve with partial-throttle vacuum"),
-		Engine->GetIntakeManifoldPressure(), Fraction - 0.1f, 0.001f);
+		Engine->GetIntakeManifoldPressure(), Fraction + Turbo.StaticIntakeRestriction * (1.f - CurvePedal), 0.001f);
 
 	WarmBoost(*Engine, Dt);
 	TestTrue(TEXT("The normalized curve has an implicit full-speed endpoint"), Engine->GetTurboChargePressure() > 0.99f);
@@ -307,9 +314,13 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A continuous overspeed cut still drains boost without ALS"),
 		Engine->GetEngineState().bRevLimiterActive && Engine->GetIntakeManifoldPressure() < 0.1f);
 
-	WarmBoost(*Engine, Dt);
+	Turbo.ExhaustDriveResponseTime = 10.f;
+	Engine->SetTurboConfig(Turbo);
+	Hold(40.f, 1.f, false, 5500.f);
 	Engine->ShutVehicleEngine();
 	Hold(0.15f, 1.f);
+	TestEqual(TEXT("Shutdown clears exhaust reserve even with a slow exhaust response"),
+		Engine->GetEngineState().Turbo.ExhaustDriveRatio, 0.f);
 	TestTrue(TEXT("Shutdown with the crank still turning lets the shaft coast without combustion drive"),
 		!Engine->GetEngineState().bFuelInjection && Engine->GetTurboSpool() > 0.6f && Engine->GetTurboSpool() < 0.8f);
 	Hold(5.f, 1.f, false, 0.f);
@@ -322,6 +333,73 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	DynoStep(*Engine, Dt, 1.f);
 	TestTrue(TEXT("Zero boost clears the turbo state"), Engine->GetTurboSpool() == 0.f
 		&& Engine->GetTurboChargePressure() == 0.f && Engine->GetIntakeManifoldPressure() == 0.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboConfigTest, "KinetiForge.Engine.Turbo.LegacySettings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleTurboConfigTest::RunTest(const FString& Parameters)
+{
+	using namespace VehicleEngineBench;
+	TStrongObjectPtr<UVehicleEngineComponent> Engine(NewObject<UVehicleEngineComponent>());
+	Configure(*Engine);
+	FVehicleEngineTurboConfig Turbo;
+	TestEqual(TEXT("Legacy onset default"), Turbo.BoostStartRPM, 1200.f);
+	// Write tagged properties under their historical names, then load via normal UScriptStruct serialization.
+	struct FOldTurboWriter : FObjectAndNameAsStringProxyArchive
+	{
+		using FObjectAndNameAsStringProxyArchive::FObjectAndNameAsStringProxyArchive;
+		virtual FArchive& operator<<(FName& Name) override
+		{
+			FName Tag = Name;
+			if (Name == TEXT("BoostStartRPM")) Tag = TEXT("SpoolStartRPM");
+			if (Name == TEXT("PressureResponseTime")) Tag = TEXT("PressureBuildDuration");
+			return FNameAsStringProxyArchive::operator<<(Tag);
+		}
+	};
+	FVehicleEngineTurboConfig Old;
+	Old.MaxBoostPressure = 1.f;
+	Old.BoostStartRPM = 1800.f;
+	Old.FullBoostRPM = 4200.f;
+	Old.PressureResponseTime = 0.3f;
+	TArray<uint8> Bytes;
+	FMemoryWriter Writer(Bytes, true);
+	FOldTurboWriter Save(Writer, false);
+	UScriptStruct* Type = FVehicleEngineTurboConfig::StaticStruct();
+	Type->SerializeItem(Save, &Old, nullptr);
+	FMemoryReader Reader(Bytes, true);
+	FObjectAndNameAsStringProxyArchive Load(Reader, false);
+	Type->SerializeItem(Load, &Turbo, nullptr);
+	TestEqual(TEXT("Migrated onset"), Turbo.BoostStartRPM, 1800.f);
+	TestEqual(TEXT("Migrated pressure response"), Turbo.PressureResponseTime, 0.3f);
+	Engine->SetTurboConfig(Turbo);
+	constexpr float Dt = 1.f / 120.f;
+	const auto Hold = [&](int32 Frames, float RPM, float Pedal)
+	{
+		for (int32 I = 0; I < Frames; ++I) DynoStep(*Engine, Dt, Pedal, false, RPM);
+	};
+	Hold(600, 1500.f, 1.f);
+	TestTrue(TEXT("Below onset the shaft spins without boost"), Engine->GetTurboSpool() > 0.f && Engine->GetTurboChargePressure() == 0.f);
+	Hold(600, 3000.f, 1.f);
+	TestNearlyEqual(TEXT("Imported thresholds place half boost at their midpoint"), Engine->GetTurboChargePressure(), 0.5f, 0.001f);
+	Hold(600, 4200.f, 1.f);
+	Hold(1, 1500.f, 1.f);
+	TestTrue(TEXT("Dropping below onset preserves residual boost"), Engine->GetTurboChargePressure() > 0.f);
+	Hold(600, 4200.f, 1.f);
+	Hold(36, 4200.f, 0.f);
+	TestNearlyEqual(TEXT("Imported lift time drains 95% of the difference to vacuum"),
+		Engine->GetIntakeManifoldPressure(), -0.2f + 1.2f * 0.05f, 0.001f);
+	TestNearlyEqual(TEXT("Lift time does not change shaft coast"),
+		Engine->GetTurboSpool(), FMath::Pow(0.05f, 0.3f / Turbo.RotorCoastDuration), 0.001f);
+	for (float Start : {0.f, Turbo.FullBoostRPM, Turbo.FullBoostRPM + 1.f})
+	{
+		Turbo.BoostStartRPM = Start;
+		Engine->SetTurboConfig(Turbo);
+		Hold(600, 2100.f, 1.f);
+		TestNearlyEqual(TEXT("Zero or invalid onset retains the V1.5 ramp from rest"),
+			Engine->GetTurboChargePressure(), 0.5f, 0.001f);
+	}
 	return true;
 }
 
@@ -413,14 +491,16 @@ bool FVehicleTurboLiftTest::RunTest(const FString& Parameters)
 	Turbo.AntiLagTargetPressureRatio = 1.f;
 	Engine->SetTurboConfig(Turbo);
 	const int32 CutSteps = FMath::CeilToInt(Engine->GetNaturallyAspiratedEngineConfig().RevLimiterTime / Dt);
-	for (int32 Step = 0; Step < CutSteps; ++Step) DynoStep(*Engine, Dt, 1.f);
+	// Start the cut above boost onset so both shaft and pressure can rise on the first frame.
+	const int32 WarmupSteps = FMath::CeilToInt(Turbo.SpoolUpDuration / Dt);
+	for (int32 Step = 0; Step < WarmupSteps; ++Step) DynoStep(*Engine, Dt, 1.f);
 	const float EntryRotor = State.TurboSpool;
 	const float EntryBoost = State.TurboPressure;
 	DynoStep(*Engine, Dt, 1.f, false, OverRedlineRPM);
 	TestTrue(TEXT("Full ALS builds shaft speed and pressure progressively during a cut"),
 		State.TurboSpool > EntryRotor && State.TurboSpool < 1.f
 		&& State.TurboPressure > EntryBoost && State.TurboPressure < Turbo.MaxBoostPressure);
-	const int32 SettleSteps = FMath::CeilToInt(3.f * (Turbo.SpoolUpDuration + Turbo.PressureBuildDuration) / Dt);
+	const int32 SettleSteps = FMath::CeilToInt(3.f * (Turbo.SpoolUpDuration + Turbo.PressureResponseTime) / Dt);
 	for (int32 Step = 1; Step <= SettleSteps; ++Step)
 	{
 		const bool bHitLimiter = Step % (CutSteps + 1) == 0;
@@ -451,7 +531,7 @@ bool FVehicleTurboRatedTorqueTest::RunTest(const FString& Parameters)
 	auto Turbo = Engine->GetTurboConfig();
 	Turbo.SpoolUpDuration = 0.f;
 	Turbo.RotorCoastDuration = 0.f;
-	Turbo.PressureBuildDuration = 0.001f;
+	Turbo.PressureResponseTime = 0.001f;
 	Turbo.ExhaustDriveResponseTime = 0.f;
 	auto& Curve = Turbo.PressureCurve.EditorCurveData;
 	Curve.AddKey(18.f / 31.f, 0.f);
@@ -477,7 +557,9 @@ bool FVehicleTurboRatedTorqueTest::RunTest(const FString& Parameters)
 		DynoStep(*Engine, 0.01f, 1.f, false, PeakRPM + Offset * 0.01f);
 		Peak = FMath::Max(Peak, Engine->GetEngineState().EffectiveTorque);
 	}
-	TestTrue(TEXT("The dyno catches the narrow pressure peak below the full-boost RPM"), Peak > 650.f);
+	const float ExpectedPeakRPM = FMath::Lerp(Turbo.BoostStartRPM, Turbo.FullBoostRPM, FMath::Square(19.f / 31.f));
+	TestNearlyEqual(TEXT("The dyno catches the narrow pressure peak at its configured shaft speed"),
+		PeakRPM, ExpectedPeakRPM, 1.f);
 	AddInfo(FString::Printf(TEXT("Narrow pressure peak: rated %.3f Nm, dyno %.3f Nm"), Engine->GetMaxEngineTorque(), Peak));
 	TestNearlyEqual(TEXT("Rated torque matches a full-pedal dyno sweep with a narrow pressure peak"),
 		Engine->GetMaxEngineTorque(), Peak, 0.05f);

@@ -582,10 +582,23 @@ namespace
 					Test->TestEqual(TEXT("In-gear full throttle supplies two seconds of redline telemetry"), Car.SteadyFrames, 2 * RedlineRate);
 					Test->TestTrue(TEXT("Spark both cuts and returns during the measurement"),
 						Car.FiringFrames > 0 && Car.FiringFrames < Car.SteadyFrames);
+					if (Car.Engine->GetTurboConfig().BoostStartRPM > 0.f)
+					{
+						// With an onset threshold only the part of shaft drive above onset produces pressure.
+						Test->TestTrue(TEXT("Repeated cuts retain positive boost and surplus shaft drive"),
+							Car.SteadyManifold > 0.f && FMath::Square(Car.SteadySpool) > Car.FiringFrames * Car.SteadyFrames);
+						continue;
+					}
 					Test->TestTrue(TEXT("High-RPM drive sustains more boost than entry pressure scaled by firing duty alone"),
 						Car.SteadyManifold > Car.EntryManifold * Car.FiringFrames);
 				}
 				const auto& SlowResponse = Vehicles[1];
+				if (SlowResponse.Engine->GetTurboConfig().BoostStartRPM > 0.f)
+				{
+					Test->TestTrue(TEXT("Slow exhaust response retains more pressure through cuts than the standard response"),
+						SlowResponse.SteadyManifold > Vehicles[0].SteadyManifold);
+					return true;
+				}
 				Test->TestTrue(TEXT("The ten-second exhaust response retains most entry boost through repeated cuts"),
 					SlowResponse.SteadyManifold > 0.85f * SlowResponse.EntryManifold * SlowResponse.SteadyFrames);
 				return true;
@@ -648,7 +661,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRoadTest, "KinetiForge.Engine.Turb
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboRedlineRoadTest, "KinetiForge.Engine.RedlineRoad",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleTurboZeroOnsetRoadTest, "KinetiForge.Engine.ZeroOnsetRedlineRoad",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline, bool bZeroOnset = false)
 {
 	using namespace VehicleDriveContactIntegration;
 	const auto Run = MakeShared<FTurboRoadRun>();
@@ -703,6 +719,7 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 		{
 			Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
 			Turbo.bEnableAntiLag = false;
+			if (bZeroOnset) Turbo.BoostStartRPM = 0.f;
 			if (Index == 1) Turbo.ExhaustDriveResponseTime = 10.f;
 			Car.Engine->SetTurboConfig(Turbo);
 		}
@@ -744,6 +761,7 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 }
 
 bool FVehicleTurboRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, false); }
+bool FVehicleTurboZeroOnsetRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true, true); }
 bool FVehicleTurboRedlineRoadTest::RunTest(const FString& Parameters) { return StartTurboRoadRun(*this, true); }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

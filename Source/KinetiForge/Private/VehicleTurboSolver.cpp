@@ -5,6 +5,14 @@
 
 #include <cmath>
 
+void FVehicleEngineTurboConfig::PostSerialize(const FArchive& Ar)
+{
+	if (!Ar.IsLoading()) return;
+	if (SpoolStartRPM_DEPRECATED >= 0.f) BoostStartRPM = SpoolStartRPM_DEPRECATED;
+	if (PressureBuildDuration_DEPRECATED >= 0.f) PressureResponseTime = PressureBuildDuration_DEPRECATED;
+	SpoolStartRPM_DEPRECATED = PressureBuildDuration_DEPRECATED = -1.f;
+}
+
 void FVehicleEngineTurboConfig::BakePressureCurve()
 {
 	check(IsInGameThread());
@@ -77,15 +85,29 @@ namespace
 		return static_cast<float>(-std::expm1(std::log(FractionRemainingAfter95Percent) * DeltaTime / Duration));
 	}
 
+	float StartRPM(const FVehicleEngineTurboConfig& Config)
+	{
+		// Inverted thresholds fall back to the original V1.5 ramp from zero.
+		return Config.BoostStartRPM < Config.FullBoostRPM ? FMath::Max(0.f, Config.BoostStartRPM) : 0.f;
+	}
+
+	// Squared shaft speed tracks drive. Only the portion above onset contributes to boost.
+	float BoostFraction(const FVehicleEngineTurboConfig& Config, float Drive)
+	{
+		const float Onset = StartRPM(Config) / Config.FullBoostRPM;
+		return FMath::Clamp((Drive - Onset) / (1.f - Onset), 0.f, 1.f);
+	}
+
 	float PressureFraction(const FVehicleEngineTurboConfig& Config, float Rotor)
 	{
 		const auto& Curve = Config.BakedPressureCurve;
-		if (!Curve.IsSet()) return FMath::Square(Rotor);
-		const float Fraction = Curve->FastEval(Rotor).Value;
-		return FMath::IsFinite(Fraction) ? FMath::Clamp(Fraction, 0.f, 1.f) : FMath::Square(Rotor);
+		const float EffectiveDrive = BoostFraction(Config, FMath::Square(Rotor));
+		if (!Curve.IsSet() || EffectiveDrive <= 0.f) return EffectiveDrive;
+		const float Fraction = Curve->FastEval(FMath::Sqrt(EffectiveDrive)).Value;
+		return FMath::IsFinite(Fraction) ? FMath::Clamp(Fraction, 0.f, 1.f) : EffectiveDrive;
 	}
 
-	float RotorForPressureFraction(const FVehicleEngineTurboConfig& Config, float Fraction)
+	float CurveInputForPressureFraction(const FVehicleEngineTurboConfig& Config, float Fraction)
 	{
 		const auto& Curve = Config.BakedPressureCurve;
 		if (!Curve.IsSet()) return FMath::Sqrt(Fraction);
@@ -104,15 +126,14 @@ namespace
 
 }
 
-float FullPedalRotorTarget(const FVehicleEngineTurboConfig& Config, float RPM)
+float FullPedalCurveInput(const FVehicleEngineTurboConfig& Config, float RPM)
 {
-	// With the default square pressure curve, steady full-pedal boost is proportional to RPM.
-	return FMath::Sqrt(FMath::Clamp(RPM / Config.FullBoostRPM, 0.f, 1.f));
+	return FMath::Sqrt(BoostFraction(Config, RPM / Config.FullBoostRPM));
 }
 
-float RPMForFullPedalRotor(const FVehicleEngineTurboConfig& Config, float Rotor)
+float RPMForFullPedalCurveInput(const FVehicleEngineTurboConfig& Config, float Rotor)
 {
-	return Config.FullBoostRPM * FMath::Square(Rotor);
+	return FMath::Lerp(StartRPM(Config), Config.FullBoostRPM, FMath::Square(Rotor));
 }
 
 bool IsEnabled(const FVehicleEngineTurboConfig& Config)
@@ -121,7 +142,7 @@ bool IsEnabled(const FVehicleEngineTurboConfig& Config)
 		&& FMath::IsFinite(Config.FullBoostRPM) && Config.FullBoostRPM > 0.f
 		&& FMath::IsFinite(Config.StaticIntakeRestriction)
 		&& FMath::IsFinite(Config.SpoolUpDuration) && FMath::IsFinite(Config.RotorCoastDuration)
-		&& FMath::IsFinite(Config.PressureBuildDuration)
+		&& FMath::IsFinite(Config.PressureResponseTime)
 		&& FMath::IsFinite(Config.ExhaustDriveResponseTime);
 }
 
@@ -141,13 +162,19 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 	const float AntiLagRatio = UpdateAntiLagRequest(Config, Engine, State.AntiLag, State.Rotor, RPM, DeltaTime, bCutDrive);
 	// Pedal scales available drive power, with steady shaft losses proportional to speed squared.
 	const float PedalSpeed = FMath::Sqrt(Throttle);
-	const float FullDriveTarget = FullPedalRotorTarget(Config, RPM) * PedalSpeed;
-	const float RequestedRotor = AntiLagRatio > 0.f ? RotorForPressureFraction(Config, AntiLagRatio) : 0.f;
+	const float Drive = FMath::Max(0.f, RPM / Config.FullBoostRPM);
+	const float FullDriveTarget = FMath::Sqrt(FMath::Min(1.f, Drive)) * PedalSpeed;
+	const float RequestedRotor = AntiLagRatio > 0.f
+		? FMath::Sqrt(RPMForFullPedalCurveInput(Config, CurveInputForPressureFraction(Config, AntiLagRatio)) / Config.FullBoostRPM)
+		: 0.f;
 	bCutDrive = bCutDrive && RequestedRotor > 0.f && FullDriveTarget > 0.f;
 	// Feed both sources through the same exhaust response so firing can resume without a drive gap.
 	const float CutTarget = bCutDrive ? FMath::Min(RequestedRotor, FullDriveTarget) : 0.f;
 	// Filter the uncapped RPM ratio so short cuts can use surplus drive. ALS supplies only its requested target.
-	float ExhaustDriveTarget = bCombustion ? FMath::Max(RPM, 0.f) / Config.FullBoostRPM : 0.f;
+	const bool bStopped = RPM <= 0.f || Engine.OperationMode == EVehicleEngineOperationMode::Off
+		|| Engine.OperationMode == EVehicleEngineOperationMode::Shutting;
+	if (bStopped) State.ExhaustDriveRatio = 0.f;
+	float ExhaustDriveTarget = bCombustion && !bStopped ? Drive : 0.f;
 	if (bCutDrive) ExhaustDriveTarget = FMath::Square(CutTarget / PedalSpeed);
 	const float LiftTarget = bCutDrive ? 0.f : FMath::Min(State.AntiLag.RotorAtActivation, RequestedRotor);
 	Engine.bIsAntiLagTriggered = bCutDrive || LiftTarget > 0.f;
@@ -159,7 +186,7 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 	const float ExhaustDriveResponse = ResponseFraction(Config.ExhaustDriveResponseTime, Step);
 	const float RotorRiseResponse = ResponseFraction(Config.SpoolUpDuration, Step);
 	const float RotorCoastResponse = ResponseFraction(Config.RotorCoastDuration, Step);
-	const float ManifoldResponse = ResponseFraction(FMath::Max(Config.PressureBuildDuration, MaxSubstepSeconds), Step);
+	const float ManifoldResponse = ResponseFraction(FMath::Max(Config.PressureResponseTime, MaxSubstepSeconds), Step);
 	for (int32 Index = 0; Index < Steps; ++Index)
 	{
 		State.ExhaustDriveRatio = FMath::Lerp(State.ExhaustDriveRatio, ExhaustDriveTarget, ExhaustDriveResponse);
@@ -179,7 +206,7 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 
 float SteadyManifoldBoost(const FVehicleEngineTurboConfig& Config, float RPM)
 {
-	return Config.MaxBoostPressure * PressureFraction(Config, FullPedalRotorTarget(Config, RPM));
+	return Config.MaxBoostPressure * PressureFraction(Config, FMath::Sqrt(FMath::Clamp(RPM / Config.FullBoostRPM, 0.f, 1.f)));
 }
 
 float ApplyBoostToTorque(const FVehicleEngineTurboConfig& Config, float IndicatedTorque, float ManifoldBoost)

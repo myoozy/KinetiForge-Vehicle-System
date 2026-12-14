@@ -70,6 +70,8 @@ namespace
 		{
 			if (RPM > IdleRPM && RPM < MaxRPM) Breakpoints.Add(RPM);
 		};
+		const float BoostStartRPM = VehicleTurbo::RPMForFullPedalCurveInput(TurboConfig, 0.f);
+		AddBreakpoint(BoostStartRPM);
 		AddBreakpoint(TurboConfig.FullBoostRPM);
 
 		const auto& PressureCurve = TurboConfig.BakedPressureCurve;
@@ -80,7 +82,7 @@ namespace
 			{
 				const auto AddRotorBreakpoint = [&](float Sample)
 				{
-					AddBreakpoint(VehicleTurbo::RPMForFullPedalRotor(TurboConfig, Sample / Last));
+					AddBreakpoint(VehicleTurbo::RPMForFullPedalCurveInput(TurboConfig, Sample / Last));
 				};
 				AddRotorBreakpoint(static_cast<float>(Index));
 				const float Left = PressureCurve->GetSample(Index - 1);
@@ -103,19 +105,19 @@ namespace
 			const float High = Breakpoints[Index];
 			if (Low == High) continue;
 
-			// A custom pressure segment is linear in shaft speed. The engine
-			// torque ramp on that same interval is quadratic in shaft speed.
-			const bool bUseRotor = PressureCurve.IsSet() && High <= TurboConfig.FullBoostRPM
+			// A custom pressure segment is linear in effective shaft speed. The engine
+			// torque ramp on that same interval is quadratic in effective shaft speed.
+			const bool bUseCurveInput = PressureCurve.IsSet() && Low >= BoostStartRPM && High <= TurboConfig.FullBoostRPM
 				&& FMath::IsFinite(PressureCurve->FastEval(
-					VehicleTurbo::FullPedalRotorTarget(TurboConfig, (Low + High) * 0.5f)).Value);
-			const double Start = bUseRotor ? VehicleTurbo::FullPedalRotorTarget(TurboConfig, Low) : Low;
-			const double End = bUseRotor ? VehicleTurbo::FullPedalRotorTarget(TurboConfig, High) : High;
+					VehicleTurbo::FullPedalCurveInput(TurboConfig, (Low + High) * 0.5f)).Value);
+			const double Start = bUseCurveInput ? VehicleTurbo::FullPedalCurveInput(TurboConfig, Low) : Low;
+			const double End = bUseCurveInput ? VehicleTurbo::FullPedalCurveInput(TurboConfig, High) : High;
 			Peak = FMath::Max(Peak, FindTorquePeakOnSegment([&](double Alpha)
 			{
 				if (Alpha == 0.) return TorqueAtRPM(Low);
 				if (Alpha == 1.) return TorqueAtRPM(High);
 				const float Sample = static_cast<float>(FMath::Lerp(Start, End, Alpha));
-				return TorqueAtRPM(bUseRotor ? VehicleTurbo::RPMForFullPedalRotor(TurboConfig, Sample) : Sample);
+				return TorqueAtRPM(bUseCurveInput ? VehicleTurbo::RPMForFullPedalCurveInput(TurboConfig, Sample) : Sample);
 			}));
 		}
 		return FMath::Max(0.f, Peak);
