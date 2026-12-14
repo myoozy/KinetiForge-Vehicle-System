@@ -148,14 +148,14 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
 	float StaticIntakeRestriction = -0.2f;
 
-	/** Enables anti-lag to preserve turbo speed briefly after the driver lifts. */
+	/** Enables anti-lag on lift and during shift or limiter spark cuts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag")
 	bool bEnableAntiLag = false;
 
 	/**
 	* Fraction of target boost used to request a shaft speed during anti-lag.
-	* Higher values request more shaft speed on lift. Lower values let it slow down further.
-	* The request is capped at the shaft speed when the hold begins. Zero disables anti-lag.
+	* On lift, the shaft can hold its current speed. During a fueled spark cut it can spool
+	* toward the request within the current RPM and pedal limits. Zero disables anti-lag.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bEnableAntiLag", EditConditionHides))
 	float AntiLagTargetPressureRatio = 0.9f;
@@ -167,7 +167,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", EditCondition = "bEnableAntiLag", EditConditionHides))
 	float AntiLagMinRPM = 2000.f;
 
-	/** Maximum hold time in seconds, starting when an armed lift reaches the activation pedal position. Zero disables anti-lag. */
+	/** Maximum hold time in seconds from an armed lift or spark cut. Zero disables anti-lag. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", Units = "s", EditCondition = "bEnableAntiLag", EditConditionHides))
 	float AntiLagMaxDuration = 1.f;
 
@@ -180,7 +180,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	float AntiLagArmingThrottle = 0.50f;
 
 	/**
-	 * Maximum accelerator position at which armed anti-lag can engage, from 0 to 1.
+	 * Maximum accelerator position for lift activation, from 0 to 1. Fueled spark cuts can activate above it.
 	 * Lower values require a deeper lift. Higher values let it engage with more pedal still applied.
 	 * Set it below the arming position. The hold continues at or below this position, including with cylinder fuel cut.
 	 */
@@ -214,6 +214,7 @@ struct FVehicleTurboAntiLagState
 struct FVehicleTurboState
 {
 	FVehicleTurboAntiLagState AntiLag;
+	float LimiterCutTime = 0.f;
 	float ExhaustDriveFraction = 0.f;
 	float AntiLagExhaust = 0.f;
 	float Rotor = 0.f;

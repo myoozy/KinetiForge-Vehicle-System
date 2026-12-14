@@ -439,9 +439,9 @@ namespace
 			if (FramesSinceRedline == 4 * RedlineRate)
 			{
 				const float Factor = 1.f / Car.SteadyFrames;
-				Test->AddInfo(FString::Printf(TEXT("%s at redline: entry %.3f bar / %.3f shaft; steady %.3f bar / %.3f shaft, "
+				Test->AddInfo(FString::Printf(TEXT("ALS off, exhaust T95 %.3f s at redline: entry %.3f bar / %.3f shaft; steady %.3f bar / %.3f shaft, "
 					"%.1f%% firing, %.1f Nm mean clutch torque, %.2f -> %.2f m/s"),
-					TEXT("Turbo"), Car.EntryManifold, Car.EntrySpool,
+					Car.Engine->GetTurboConfig().ExhaustDriveResponseTime, Car.EntryManifold, Car.EntrySpool,
 					Car.SteadyManifold * Factor, Car.SteadySpool * Factor, 100.f * Car.FiringFrames * Factor,
 					Car.SteadyClutchTorque * Factor, Car.SteadyStartSpeed, SpeedMps));
 			}
@@ -576,12 +576,14 @@ namespace
 			if (bHoldRedline)
 			{
 				if (Frame < 15 * RedlineRate &&
-					Vehicles[0].SteadyFrames < 2 * RedlineRate) return false;
+					(Vehicles[0].SteadyFrames < 2 * RedlineRate || Vehicles[1].SteadyFrames < 2 * RedlineRate)) return false;
 				for (const auto& Car : Vehicles)
 				{
 					Test->TestEqual(TEXT("In-gear full throttle supplies two seconds of redline telemetry"), Car.SteadyFrames, 2 * RedlineRate);
 					Test->TestTrue(TEXT("Spark both cuts and returns during the measurement"),
 						Car.FiringFrames > 0 && Car.FiringFrames < Car.SteadyFrames);
+					Test->TestTrue(TEXT("Repeated limiter pulses retain most entry boost without ALS"),
+						Car.SteadyManifold / Car.SteadyFrames > 0.85f * Car.EntryManifold);
 				}
 				return true;
 			}
@@ -627,7 +629,8 @@ namespace
 					On.PeakLiftSpool <= On.BeforeLiftSpool + 0.02f);
 				Test->TestTrue(TEXT("ALS builds more pressure during the first 100 ms after reapplying throttle"),
 					On.ReapplyPressure > Off.ReapplyPressure + 0.05f);
-				Test->TestFalse(TEXT("ALS does not bypass shift spark cut"), On.bSawAntiLagOnCut);
+				Test->TestTrue(TEXT("ALS retains shaft drive during the shift spark cut only in the enabled TCR"),
+					On.bSawAntiLagOnCut && !Off.bSawAntiLagOnCut);
 			}
 			return true;
 		}
@@ -648,7 +651,7 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 	const auto Run = MakeShared<FTurboRoadRun>();
 	Run->Test = &Test;
 	Run->bHoldRedline = bHoldRedline;
-	Run->Vehicles.SetNum(bHoldRedline ? 1 : 2);
+	Run->Vehicles.SetNum(2);
 	UWorld* World = CreateWorld(Test, Run->Owner, true);
 	if (!World) return false;
 	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
@@ -696,6 +699,9 @@ static bool StartTurboRoadRun(FAutomationTestBase& Test, bool bHoldRedline)
 		if (bHoldRedline)
 		{
 			Car.Drive->SubstepDeltaTime = 1.f / FTurboRoadRun::RedlineRate;
+			Turbo.bEnableAntiLag = false;
+			if (Index == 1) Turbo.ExhaustDriveResponseTime = 10.f;
+			Car.Engine->SetTurboConfig(Turbo);
 		}
 		else
 		{

@@ -237,7 +237,9 @@ void FVehicleEngineSolver::UpdateExhaust(const FVehicleEngineParameters& Paramet
 			: FMath::GetMappedRangeValueClamped(FVector2f(0.8f, 0.9f),
 				FVector2f(1.f, Parameters.MaxPowerLambda), State.RawThrottleInput);
 		const float UnburntFraction = bCylinderCombustion ? FMath::Clamp(1.f - TargetLambda, 0.f, 1.f) : 1.f;
-		UnburntFuelFlow += CylinderLoad * UnburntFraction;
+		// During a fueled spark cut, ALS uses the fuel already passing through the cylinders.
+		const float CylinderFuel = CylinderLoad * UnburntFraction;
+		UnburntFuelFlow = State.bSpark ? UnburntFuelFlow + CylinderFuel : FMath::Max(UnburntFuelFlow, CylinderFuel);
 	}
 	const float UnburntFuelRate = FMath::Max(0.f, Parameters.UnburntFuelAccumulationRate) * UnburntFuelFlow;
 

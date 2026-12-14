@@ -296,6 +296,9 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Redline cut reduces boost while retaining shaft speed and positive manifold pressure"),
 		!Engine->GetEngineState().bSpark && Engine->GetTurboSpool() > 0.8f
 		&& Engine->GetIntakeManifoldPressure() > 0.f && Engine->GetIntakeManifoldPressure() < 1.f);
+	Hold(2.f * Turbo.RotorCoastDuration, 1.f, false, 6100.f);
+	TestTrue(TEXT("A continuous overspeed cut still drains boost without ALS"),
+		Engine->GetEngineState().bRevLimiterActive && Engine->GetIntakeManifoldPressure() < 0.1f);
 
 	WarmBoost(*Engine, Dt);
 	Engine->ShutVehicleEngine();
@@ -351,9 +354,24 @@ bool FVehicleTurboLiftTest::RunTest(const FString& Parameters)
 		State.Turbo.AntiLagExhaust > 0.f && !State.bFuelInjection && State.EffectiveTorque < 0.f);
 
 	DynoStep(*Engine, Dt, 0.f, true);
-	TestFalse(TEXT("Spark cut cancels ALS"), State.bIsAntiLagTriggered);
+	TestTrue(TEXT("A spark cut during a lift leaves the exhaust hold active with no cylinder combustion"),
+		State.bIsAntiLagTriggered && !State.bSpark && !State.bFuelInjection && State.EffectiveTorque < 0.f);
 	DynoStep(*Engine, Dt, 0.f);
-	TestFalse(TEXT("Restoring spark without load does not rearm ALS"), State.bIsAntiLagTriggered);
+	TestTrue(TEXT("Restoring spark during a lift keeps the existing hold"), State.bIsAntiLagTriggered);
+	for (int32 Step = 0; Step < 37; ++Step) DynoStep(*Engine, Dt, 0.f);
+
+	WarmBoost(*Engine, Dt);
+	const float OverRedlineRPM = Engine->GetNaturallyAspiratedEngineConfig().EngineMaxRPM + 100.f;
+	DynoStep(*Engine, Dt, 1.f, false, OverRedlineRPM);
+	TestTrue(TEXT("The rev limiter cuts spark while armed ALS retains exhaust drive"),
+		State.bRevLimiterActive && !State.bSpark && State.bFuelInjection
+		&& State.bIsAntiLagTriggered && State.Turbo.AntiLagExhaust > 0.f && State.EffectiveTorque < 0.f);
+	DynoStep(*Engine, Dt, 0.f, false, OverRedlineRPM);
+	TestTrue(TEXT("Lifting into the limiter keeps the current hold with cylinder fuel off"),
+		State.bIsAntiLagTriggered && !State.bSpark && !State.bFuelInjection && State.EffectiveTorque < 0.f);
+	for (int32 Step = 0; Step < 37; ++Step) DynoStep(*Engine, Dt, 1.f, false, OverRedlineRPM);
+	TestFalse(TEXT("Continuous limiter cut cannot rearm ALS"), State.bIsAntiLagTriggered);
+	ConsumeEvent();
 	WarmBoost(*Engine, Dt);
 	DynoStep(*Engine, Dt, 0.f);
 	TestTrue(TEXT("Applying pedal rearms the next release event"), ConsumeEvent());
@@ -383,6 +401,26 @@ bool FVehicleTurboLiftTest::RunTest(const FString& Parameters)
 	DynoStep(*Engine, Dt, 0.f);
 	TestFalse(TEXT("The audio event can be disabled independently"), ConsumeEvent());
 	TestTrue(TEXT("Disabling the audio event leaves ALS available"), State.bIsAntiLagTriggered);
+
+	Configure(*Engine);
+	Turbo.AntiLagTargetPressureRatio = 1.f;
+	Engine->SetTurboConfig(Turbo);
+	const int32 CutSteps = FMath::CeilToInt(Engine->GetNaturallyAspiratedEngineConfig().RevLimiterTime / Dt);
+	for (int32 Step = 0; Step < CutSteps; ++Step) DynoStep(*Engine, Dt, 1.f);
+	const float EntryRotor = State.TurboSpool;
+	const float EntryBoost = State.TurboPressure;
+	DynoStep(*Engine, Dt, 1.f, false, OverRedlineRPM);
+	TestTrue(TEXT("Full ALS builds shaft speed and pressure progressively during a cut"),
+		State.TurboSpool > EntryRotor && State.TurboSpool < 1.f
+		&& State.TurboPressure > EntryBoost && State.TurboPressure < Turbo.MaxBoostPressure);
+	const int32 SettleSteps = FMath::CeilToInt(3.f * (Turbo.SpoolUpDuration + Turbo.PressureBuildDuration) / Dt);
+	for (int32 Step = 1; Step <= SettleSteps; ++Step)
+	{
+		const bool bHitLimiter = Step % (CutSteps + 1) == 0;
+		DynoStep(*Engine, Dt, 1.f, false, bHitLimiter ? OverRedlineRPM : ReferenceRPM);
+	}
+	TestNearlyEqual(TEXT("Repeated limiter cuts preserve full boost through spark recovery"),
+		State.TurboPressure, Turbo.MaxBoostPressure, 0.01f);
 	return true;
 }
 

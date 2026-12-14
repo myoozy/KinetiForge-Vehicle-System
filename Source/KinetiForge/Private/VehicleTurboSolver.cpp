@@ -26,7 +26,7 @@ namespace
 	constexpr double FractionRemainingAfter95Percent = 0.05;
 
 	float UpdateAntiLagRequest(const FVehicleEngineTurboConfig& Config, const FVehicleEngineSimState& Engine,
-		FVehicleTurboAntiLagState& State, float Rotor, float RPM, float DeltaTime)
+		FVehicleTurboAntiLagState& State, float Rotor, float RPM, float DeltaTime, bool& bCutDrive)
 	{
 		const float Ratio = FMath::IsFinite(Config.AntiLagTargetPressureRatio)
 			? FMath::Clamp(Config.AntiLagTargetPressureRatio, 0.f, 1.f) : 0.f;
@@ -34,7 +34,7 @@ namespace
 		const float MinRPM = FMath::IsFinite(Config.AntiLagMinRPM)
 			? FMath::Clamp(Config.AntiLagMinRPM, 0.f, 100000.f) : 2000.f;
 		if (!Config.bEnableAntiLag || Ratio <= SMALL_NUMBER || !FMath::IsFinite(Duration) || Duration <= 0.f
-			|| Engine.OperationMode != EVehicleEngineOperationMode::On || !Engine.bSpark || RPM <= MinRPM)
+			|| Engine.OperationMode != EVehicleEngineOperationMode::On || RPM <= MinRPM)
 		{
 			State = {};
 			return 0.f;
@@ -42,7 +42,7 @@ namespace
 
 		const float ArmingPedal = FMath::IsFinite(Config.AntiLagArmingThrottle)
 			? FMath::Clamp(Config.AntiLagArmingThrottle, 0.f, 1.f) : 1.f;
-		if (Engine.bFuelInjection && Engine.RawThrottleInput >= ArmingPedal)
+		if (Engine.bSpark && Engine.bFuelInjection && Engine.RawThrottleInput >= ArmingPedal)
 		{
 			State = {};
 			State.bArmed = true;
@@ -51,7 +51,9 @@ namespace
 
 		const float ActivationPedal = FMath::IsFinite(Config.AntiLagActivationThrottle)
 			? FMath::Clamp(Config.AntiLagActivationThrottle, 0.f, ArmingPedal) : 0.f;
-		if (Engine.RawThrottleInput > ActivationPedal)
+		// A shift or limiter spark cut can use the exhaust drive while cylinder torque is cut.
+		bCutDrive = Engine.RawThrottleInput > ActivationPedal && !Engine.bSpark && Engine.bFuelInjection;
+		if (Engine.RawThrottleInput > ActivationPedal && !bCutDrive)
 		{
 			// A gradual lift can stay armed here. Reapplying pedal interrupts an active hold.
 			State.TimeRemaining = 0.f;
@@ -135,16 +137,20 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 		&& State.CompressorBoost > 0.f && State.CompressorBoost >= MinimumPressure;
 	State.PreviousPedal = Throttle;
 
-	const float AntiLagRatio = UpdateAntiLagRequest(Config, Engine, State.AntiLag, State.Rotor, RPM, DeltaTime);
-	const float AntiLagTarget = AntiLagRatio > 0.f
-		? FMath::Min(State.AntiLag.RotorAtActivation, RotorForPressureFraction(Config, AntiLagRatio)) : 0.f;
-	Engine.bIsAntiLagTriggered = AntiLagTarget > 0.f;
-	State.AntiLagExhaust = 0.f;
-
+	bool bCutDrive = false;
+	const float AntiLagRatio = UpdateAntiLagRequest(Config, Engine, State.AntiLag, State.Rotor, RPM, DeltaTime, bCutDrive);
 	// Pedal scales available drive power, with steady shaft losses proportional to speed squared.
 	const float PedalSpeed = FMath::Sqrt(Throttle);
 	const float FullDriveTarget = FullPedalRotorTarget(Config, RPM) * PedalSpeed;
-	const float ExhaustDriveTarget = bCombustion ? 1.f : 0.f;
+	const float RequestedRotor = AntiLagRatio > 0.f ? RotorForPressureFraction(Config, AntiLagRatio) : 0.f;
+	bCutDrive = bCutDrive && RequestedRotor > 0.f && FullDriveTarget > 0.f;
+	// Feed both sources through the same exhaust response so firing can resume without a drive gap.
+	const float CutTarget = bCutDrive ? FMath::Min(RequestedRotor, FullDriveTarget) : 0.f;
+	float ExhaustDriveTarget = bCombustion ? 1.f : 0.f;
+	if (bCutDrive) ExhaustDriveTarget = FMath::Square(CutTarget / FullDriveTarget);
+	const float LiftTarget = bCutDrive ? 0.f : FMath::Min(State.AntiLag.RotorAtActivation, RequestedRotor);
+	Engine.bIsAntiLagTriggered = bCutDrive || LiftTarget > 0.f;
+	State.AntiLagExhaust = 0.f;
 	const float VacuumScale = IdleRPM > 0.f ? FMath::Min(1.f, RPM / IdleRPM) : 0.f;
 	const float Vacuum = FMath::Clamp(Config.StaticIntakeRestriction, -1.f, 0.f) * VacuumScale * (1.f - Throttle);
 	const int32 Steps = FMath::CeilToInt(DeltaTime / MaxSubstepSeconds);
@@ -153,19 +159,28 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 	const float RotorRiseResponse = ResponseFraction(Config.SpoolUpDuration, Step);
 	const float RotorCoastResponse = ResponseFraction(Config.RotorCoastDuration, Step);
 	const float ManifoldResponse = ResponseFraction(FMath::Max(Config.PressureBuildDuration, MaxSubstepSeconds), Step);
+	// Short fueled limiter pulses can retain existing drive. A continuous cut loses it
+	// on the configured coast timescale, even after the engine's limiter timer saturates.
+	const bool bLimiterCut = Engine.bRevLimiterActive && Engine.bFuelInjection && !Engine.bSpark;
+	if (!bLimiterCut) State.LimiterCutTime = 0.f;
+	float RetainedDrive = bLimiterCut ? 1.f - ResponseFraction(Config.RotorCoastDuration, State.LimiterCutTime) : 0.f;
+	if (bLimiterCut) State.LimiterCutTime += DeltaTime;
 	for (int32 Index = 0; Index < Steps; ++Index)
 	{
-		State.ExhaustDriveFraction = FMath::Lerp(State.ExhaustDriveFraction, ExhaustDriveTarget, ExhaustDriveResponse);
-		const float CombustionTarget = FullDriveTarget * FMath::Sqrt(State.ExhaustDriveFraction);
-		const float Target = FMath::Max(CombustionTarget, AntiLagTarget);
-		State.AntiLagExhaust += FMath::Square(Target) - FMath::Square(CombustionTarget);
+		RetainedDrive *= 1.f - RotorCoastResponse;
+		const float DriveTarget = FMath::Max(ExhaustDriveTarget, FMath::Min(RetainedDrive, State.ExhaustDriveFraction));
+		State.ExhaustDriveFraction = FMath::Lerp(State.ExhaustDriveFraction, DriveTarget, ExhaustDriveResponse);
+		const float DrivenRotor = FullDriveTarget * FMath::Sqrt(State.ExhaustDriveFraction);
+		const float Target = FMath::Max(DrivenRotor, LiftTarget);
+		State.AntiLagExhaust += FMath::Square(Target) - FMath::Square(DrivenRotor);
 		const float RotorResponse = Target > State.Rotor ? RotorRiseResponse : RotorCoastResponse;
 		State.Rotor = FMath::Lerp(State.Rotor, Target, RotorResponse);
 		// Limit manifold boost after a lift while allowing the actual shaft to coast.
 		const float ManifoldTarget = Vacuum + Config.MaxBoostPressure * PressureFraction(Config, FMath::Min(State.Rotor, PedalSpeed));
 		State.ManifoldBoost = FMath::Lerp(State.ManifoldBoost, ManifoldTarget, ManifoldResponse);
 	}
-	State.AntiLagExhaust /= Steps;
+	State.AntiLagExhaust = bCutDrive ? FMath::Square(CutTarget) : State.AntiLagExhaust / Steps;
+	if (bCutDrive) State.AntiLag.RotorAtActivation = State.Rotor;
 	State.CompressorBoost = Config.MaxBoostPressure * PressureFraction(Config, State.Rotor);
 }
 
