@@ -136,7 +136,7 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s"))
 	float RotorCoastDuration = 1.2f;
 
-	/** Seconds for exhaust drive to change by 95% after combustion starts or stops. Zero makes drive follow combustion immediately. */
+	/** Seconds for exhaust drive to respond by 95% to RPM or combustion changes. Zero gives immediate response. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", UIMax = "0.25", Units = "s"))
 	float ExhaustDriveResponseTime = 0.05f;
 
@@ -214,8 +214,8 @@ struct FVehicleTurboAntiLagState
 struct FVehicleTurboState
 {
 	FVehicleTurboAntiLagState AntiLag;
-	float LimiterCutTime = 0.f;
-	float ExhaustDriveFraction = 0.f;
+	// Relative to the drive needed for full boost. May exceed one above FullBoostRPM.
+	float ExhaustDriveRatio = 0.f;
 	float AntiLagExhaust = 0.f;
 	float Rotor = 0.f;
 	float ManifoldBoost = 0.f;

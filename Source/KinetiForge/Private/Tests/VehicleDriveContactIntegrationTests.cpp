@@ -582,9 +582,12 @@ namespace
 					Test->TestEqual(TEXT("In-gear full throttle supplies two seconds of redline telemetry"), Car.SteadyFrames, 2 * RedlineRate);
 					Test->TestTrue(TEXT("Spark both cuts and returns during the measurement"),
 						Car.FiringFrames > 0 && Car.FiringFrames < Car.SteadyFrames);
-					Test->TestTrue(TEXT("Repeated limiter pulses retain most entry boost without ALS"),
-						Car.SteadyManifold / Car.SteadyFrames > 0.85f * Car.EntryManifold);
+					Test->TestTrue(TEXT("High-RPM drive sustains more boost than entry pressure scaled by firing duty alone"),
+						Car.SteadyManifold > Car.EntryManifold * Car.FiringFrames);
 				}
+				const auto& SlowResponse = Vehicles[1];
+				Test->TestTrue(TEXT("The ten-second exhaust response retains most entry boost through repeated cuts"),
+					SlowResponse.SteadyManifold > 0.85f * SlowResponse.EntryManifold * SlowResponse.SteadyFrames);
 				return true;
 			}
 			const bool bFinished = Vehicles[0].RecoveryFrame != INDEX_NONE && Vehicles[1].RecoveryFrame != INDEX_NONE

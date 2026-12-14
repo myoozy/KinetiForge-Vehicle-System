@@ -146,8 +146,9 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 	bCutDrive = bCutDrive && RequestedRotor > 0.f && FullDriveTarget > 0.f;
 	// Feed both sources through the same exhaust response so firing can resume without a drive gap.
 	const float CutTarget = bCutDrive ? FMath::Min(RequestedRotor, FullDriveTarget) : 0.f;
-	float ExhaustDriveTarget = bCombustion ? 1.f : 0.f;
-	if (bCutDrive) ExhaustDriveTarget = FMath::Square(CutTarget / FullDriveTarget);
+	// Filter the uncapped RPM ratio so short cuts can use surplus drive. ALS supplies only its requested target.
+	float ExhaustDriveTarget = bCombustion ? FMath::Max(RPM, 0.f) / Config.FullBoostRPM : 0.f;
+	if (bCutDrive) ExhaustDriveTarget = FMath::Square(CutTarget / PedalSpeed);
 	const float LiftTarget = bCutDrive ? 0.f : FMath::Min(State.AntiLag.RotorAtActivation, RequestedRotor);
 	Engine.bIsAntiLagTriggered = bCutDrive || LiftTarget > 0.f;
 	State.AntiLagExhaust = 0.f;
@@ -159,18 +160,10 @@ void Advance(const FVehicleEngineTurboConfig& Config, FVehicleEngineSimState& En
 	const float RotorRiseResponse = ResponseFraction(Config.SpoolUpDuration, Step);
 	const float RotorCoastResponse = ResponseFraction(Config.RotorCoastDuration, Step);
 	const float ManifoldResponse = ResponseFraction(FMath::Max(Config.PressureBuildDuration, MaxSubstepSeconds), Step);
-	// Short fueled limiter pulses can retain existing drive. A continuous cut loses it
-	// on the configured coast timescale, even after the engine's limiter timer saturates.
-	const bool bLimiterCut = Engine.bRevLimiterActive && Engine.bFuelInjection && !Engine.bSpark;
-	if (!bLimiterCut) State.LimiterCutTime = 0.f;
-	float RetainedDrive = bLimiterCut ? 1.f - ResponseFraction(Config.RotorCoastDuration, State.LimiterCutTime) : 0.f;
-	if (bLimiterCut) State.LimiterCutTime += DeltaTime;
 	for (int32 Index = 0; Index < Steps; ++Index)
 	{
-		RetainedDrive *= 1.f - RotorCoastResponse;
-		const float DriveTarget = FMath::Max(ExhaustDriveTarget, FMath::Min(RetainedDrive, State.ExhaustDriveFraction));
-		State.ExhaustDriveFraction = FMath::Lerp(State.ExhaustDriveFraction, DriveTarget, ExhaustDriveResponse);
-		const float DrivenRotor = FullDriveTarget * FMath::Sqrt(State.ExhaustDriveFraction);
+		State.ExhaustDriveRatio = FMath::Lerp(State.ExhaustDriveRatio, ExhaustDriveTarget, ExhaustDriveResponse);
+		const float DrivenRotor = PedalSpeed * FMath::Sqrt(FMath::Clamp(State.ExhaustDriveRatio, 0.f, 1.f));
 		const float Target = FMath::Max(DrivenRotor, LiftTarget);
 		State.AntiLagExhaust += FMath::Square(Target) - FMath::Square(DrivenRotor);
 		const float RotorResponse = Target > State.Rotor ? RotorRiseResponse : RotorCoastResponse;

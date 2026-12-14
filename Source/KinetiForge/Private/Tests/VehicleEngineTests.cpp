@@ -197,10 +197,17 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("At low RPM the pedal speed scales the RPM-based shaft target"),
 		Engine->GetTurboSpool(), FMath::Sqrt(LowRPMFraction) * FMath::Sqrt(0.01f), 0.001f);
 	Hold(5.f, 0.5f, false, 5500.f);
+	TestNearlyEqual(TEXT("Exhaust drive retains the uncapped RPM ratio independently of pedal"),
+		Engine->GetEngineState().Turbo.ExhaustDriveRatio, 5500.f / Turbo.FullBoostRPM, 0.001f);
 	TestNearlyEqual(TEXT("Half pedal still limits shaft speed above the full boost RPM"),
 		Engine->GetTurboSpool(), FMath::Sqrt(0.5f), 0.001f);
 	TestNearlyEqual(TEXT("Half pedal uses the boost curve and half of the vacuum reference"),
 		Engine->GetIntakeManifoldPressure(), 0.4f, 0.001f);
+	const float HalfPedalRotor = Engine->GetTurboSpool();
+	// Sample before the default exhaust response drains the surplus (within one 120 Hz frame).
+	DynoStep(*Engine, 0.001f, 0.f, false, 5500.f);
+	TestTrue(TEXT("Lifting starts shaft coast even with surplus exhaust drive"),
+		Engine->GetEngineState().Turbo.ExhaustDriveRatio > 1.f && Engine->GetTurboSpool() < HalfPedalRotor);
 
 	WarmBoost(*Engine, Dt);
 	Hold(0.1f, 0.5f);
@@ -228,9 +235,9 @@ bool FVehicleTurboResponseTest::RunTest(const FString& Parameters)
 		const FVector2f FilteredRetention = MeasureCut(Turbo);
 		TestTrue(TEXT("Exhaust response retains more shaft speed and manifold pressure during a short cut"),
 			FilteredRetention.X > ImmediateRetention.X && FilteredRetention.Y > ImmediateRetention.Y);
-		const float ExpectedDrive = FMath::Pow(0.05f, 0.05f / Turbo.ExhaustDriveResponseTime);
+		const float ExpectedDrive = (TipInRPM / Turbo.FullBoostRPM) * FMath::Pow(0.05f, 0.05f / Turbo.ExhaustDriveResponseTime);
 		TestNearlyEqual(TEXT("Exhaust drive decays by the configured T95 response"),
-			Engine->GetEngineState().Turbo.ExhaustDriveFraction, ExpectedDrive, 0.001f);
+			Engine->GetEngineState().Turbo.ExhaustDriveRatio, ExpectedDrive, 0.001f);
 		TestTrue(TEXT("Residual exhaust drive does not produce combustion torque during the cut"),
 			!Engine->GetEngineState().bSpark && Engine->GetEngineState().EffectiveTorque < 0.f);
 		AddInfo(FString::Printf(TEXT("50 ms cut at %.0f RPM, %d Hz, retained MAP / shaft: "
