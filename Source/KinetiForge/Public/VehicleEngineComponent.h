@@ -23,8 +23,8 @@ class KINETIFORGE_API UVehicleEngineComponent : public UActorComponent
 	friend class UVehicleDriveAssemblyComponent;
 	friend struct FVehiclePowerLifetimeProbe;
 
-	// Non-reflected access for the legacy characterization bench; no runtime API.
-	friend struct FVehicleEngineLegacyProbe;
+	// Non-reflected access for engine bench tests.
+	friend struct FVehicleEngineTestProbe;
 
 public:	
 	// Sets default values for this component's properties
@@ -60,7 +60,8 @@ protected:
 	FVehiclePhysicsOwnership PhysicsOwnership;
 
 	bool bShouldTriggerTurboBlowOffCallback = false;
-	bool bShouldTriggerBackfiringCallback = false;
+	float PendingBackfireIntensity = 0.f;
+	float BackfireCallbackIntensity = 0.f;
 	TArray<FOnTurboBlowOffDelegate> TurboBlowOffCallbacks;
 	TArray<FOnBackfiringDelegate> BackfiringCallbacks;
 	FVehicleEngineSimState State;
@@ -97,6 +98,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VehicleEngine")
 	void SetTurboConfig(const FVehicleEngineTurboConfig& NewConfig);
+
+	/** Toggle turbo anti-lag while keeping the current turbo tuning. */
+	UFUNCTION(BlueprintCallable, Category = "VehicleEngine")
+	void ToggleTurboAntiLag();
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	const FVehicleEngineExhaustConfig& GetExhaustConfig() { return ExhaustConfig; }
@@ -165,16 +170,30 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboSpool() { return State.TurboSpool; }
 
+	/** Compatibility getter for manifold gauge pressure in bar. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
 	float GetTurboPressure() { return State.TurboPressure; }
 
+	/** Intake manifold gauge pressure in bar. */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
+	float GetIntakeManifoldPressure()
+	{
+		return State.TurboPressure;
+	}
+
+	/** Estimated gauge pressure in bar upstream of the throttle. */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
+	float GetTurboChargePressure()
+	{
+		return State.Turbo.CompressorBoost;
+	}
+
 	/**
-	* Intensity < 0: no backfire; 
-	* 0 <= Intensity < 1: backfiring, but only sound, no flame; 
-	* Intensity >= 1: backfiring and flame is visible.
+	* During a backfire callback, returns the strongest event since the previous tick.
+	* Zero means no backfire. Positive values below 1 indicate sound, and 1 or higher indicates visible flame.
 	*/
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "VehicleEngine")
-	float GetBackfireIntensity() { return State.BackfireIntensity; }
+	float GetBackfireIntensity() { return BackfireCallbackIntensity > 0.f ? BackfireCallbackIntensity : State.BackfireIntensity; }
 
 	/*
 	* Actual throttle valve opening
@@ -196,5 +215,7 @@ public:
 
 private:
 	void SubmitRuntimeSettings();
+	float GetRatedTurboTorque() const;
+	mutable TOptional<float> RatedTurboTorque;
 	float RequestedP1MotorTorque = 0.f; // Game-thread command value; a delayed result must not undo a setter.
 };

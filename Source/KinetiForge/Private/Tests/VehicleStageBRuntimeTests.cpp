@@ -180,25 +180,58 @@ bool FVehicleEngineRuntimeStateTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Low-RPM idle control opens throttle and enables fuel"),
 		IdleState.RealThrottle > 0.f && IdleState.bFuelInjection && IdleState.bSpark);
 
-	FVehicleEngineSimState RevLimitState;
-	RevLimitState.OperationMode = EVehicleEngineOperationMode::On;
-	RevLimitState.EngineRPM = 6200.f;
-	RevLimitState.EngineAngularVelocity = 6200.f * PI / 30.f;
-	FVehicleEngineSolver::UpdatePhysics(ParametersValue, TurboConfig, ExhaustConfig, TorqueLUT,
-		RevLimitState, 0.01f, 1.f, 0.f, false, bTurboEvent, bBackfireEvent);
-	TestFalse(TEXT("Rev limiter suppresses spark above maximum RPM"), RevLimitState.bSpark);
+	for (const int32 Rate : {120, 240})
+	{
+		FVehicleEngineSimState RevLimitState;
+		RevLimitState.OperationMode = EVehicleEngineOperationMode::On;
+		const float Dt = 1.f / Rate;
+		const float Redline = ParametersValue.EngineMaxRPM;
+		const auto PinAndStep = [&](float RPM, bool bExternalCut = false)
+		{
+			RevLimitState.EngineRPM = RPM;
+			RevLimitState.EngineAngularVelocity = RPM * PI / 30.f;
+			FVehicleEngineSolver::UpdatePhysics(ParametersValue, TurboConfig, ExhaustConfig, TorqueLUT,
+				RevLimitState, Dt, 1.f, 0.f, bExternalCut, bTurboEvent, bBackfireEvent);
+			return RevLimitState.bSpark;
+		};
+		const int32 HoldSteps = FMath::RoundToInt(ParametersValue.RevLimiterTime * Rate);
+		TestTrue(TEXT("Spark is available before the first limiter cut"), PinAndStep(Redline));
+		bool bCutForFullHold = true;
+		for (int32 Index = 0; Index < HoldSteps; ++Index)
+		{
+			const float RPM = Index < HoldSteps / 2 ? Redline + 50.f : Redline;
+			bCutForFullHold &= !PinAndStep(RPM);
+		}
+		TestTrue(TEXT("The cut lasts for the full hold measured from the first step above redline"), bCutForFullHold);
+		TestTrue(TEXT("Spark returns at redline once the total hold elapses"), PinAndStep(Redline));
+		bool bCutWhileOverRedline = true;
+		for (int32 Index = 0; Index <= HoldSteps; ++Index)
+		{
+			bCutWhileOverRedline &= !PinAndStep(Redline + 50.f);
+		}
+		TestTrue(TEXT("A new limiter cut continues above redline after its hold elapses"), bCutWhileOverRedline);
+		TestFalse(TEXT("An external cut can keep spark off after the limiter releases"), PinAndStep(Redline, true));
+		TestTrue(TEXT("Removing the external cut restores spark without starting another limiter hold"), PinAndStep(Redline));
+	}
 
-	FVehicleEngineTurboConfig BlowerTurboConfig;
-	BlowerTurboConfig.MaxBoostPressure = 1.f;
-	BlowerTurboConfig.FullBoostRPM = 3500.f;
-	BlowerTurboConfig.SpoolStartRPM = 1200.f;
+	FVehicleEngineTurboConfig BoostConfig;
+	BoostConfig.MaxBoostPressure = 1.f;
 	FVehicleEngineSimState TurboState;
+	TurboState.RawThrottleInput = TurboState.RealThrottle = 1.f;
+	TurboState.bFuelInjection = TurboState.bSpark = true;
+	bTurboEvent = false;
+	for (int32 Step = 0; Step < 100; ++Step)
+	{
+		TurboState.EngineRPM = 3000.f;
+		TurboState.EngineAngularVelocity = 3000.f * PI / 30.f;
+		FVehicleEngineSolver::EngineAcceleration(ParametersValue, BoostConfig, TorqueLUT,
+			TurboState, 0.01f, bTurboEvent);
+	}
+	TestFalse(TEXT("Building boost does not emit a blow-off event"), bTurboEvent);
 	TurboState.EngineRPM = 3000.f;
 	TurboState.EngineAngularVelocity = 3000.f * PI / 30.f;
-	TurboState.TurboSpool = 0.8f;
-	TurboState.RawThrottleInput = 0.f;
-	TurboState.RealThrottle = 0.f;
-	FVehicleEngineSolver::EngineAcceleration(ParametersValue, BlowerTurboConfig, TorqueLUT,
+	TurboState.RawThrottleInput = TurboState.RealThrottle = 0.f;
+	FVehicleEngineSolver::EngineAcceleration(ParametersValue, BoostConfig, TorqueLUT,
 		TurboState, 0.01f, bTurboEvent);
 	TestTrue(TEXT("Turbo acceleration marks blow-off event for component Tick"), bTurboEvent);
 

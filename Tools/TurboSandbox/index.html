@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>涡轮试验台 · KinetiForge</title>
+    <link rel="stylesheet" href="sandbox.css">
+    <script defer src="model.js"></script>
+    <script defer src="sandbox.js"></script>
+</head>
+<body>
+    <main>
+        <header class="masthead">
+            <div><p class="brand">KINETIFORGE</p><h1>涡轮试验台</h1></div>
+            <div class="clock">
+                <div class="clock-readouts"><span id="live-rpm">— RPM</span><span id="clock" aria-label="仿真时间">0.000 s</span></div>
+                <span id="run-state" role="status">运行中 · 固定步长 1 ms</span>
+            </div>
+        </header>
+
+        <div class="workbench">
+            <div class="scope">
+                <section class="panel controls" aria-label="仿真控制">
+                    <div class="transport">
+                        <button id="replay" class="primary" type="button">重放松油再踩</button>
+                        <button type="button" data-replay-duration="0.15">短松 0.15 s</button>
+                        <button type="button" data-replay-duration="0.60">长松 0.60 s</button>
+                        <button id="cut-replay" type="button">断火再点火</button>
+                        <button id="shaft-coast-replay" type="button" title="定转速全松油门，使用试验断火时长作为对照时长">全松油看滑行</button>
+                        <button id="shaft-cut-replay" type="button" title="同转速全油门断火，使用试验断火时长">全油门断火看轴速</button>
+                        <button id="rev-run" type="button">空挡拉到红线</button>
+                        <button id="pause" type="button">暂停</button>
+                        <button id="step" type="button" disabled>单步 1 ms</button>
+                        <button id="reset" type="button">冷态重置</button>
+                    </div>
+                    <div class="pedal-row">
+                        <div><label for="pedal">油门</label> <output id="pedal-value" for="pedal">100%</output></div>
+                        <input id="pedal" type="range" min="0" max="100" value="100">
+                        <button id="lift" type="button">按住松油</button>
+                    </div>
+                    <div class="scenario">
+                        <label>松油时长 <input id="lift-duration" type="number" min="0.02" max="5" step="0.01" value="0.45"> s</label>
+                        <label>试验断火时长 <input id="cut-duration" type="number" min="0.001" max="5" step="0.001" value="0.05"> s</label>
+                        <label>松到 <input id="lift-pedal" type="number" min="0" max="99" step="1" value="0"> %</label>
+                        <label>时间窗 <select id="window"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option><option value="16">16 s</option></select></label>
+                    </div>
+                </section>
+
+                <section class="panel chart-panel" aria-labelledby="pressure-heading">
+                    <header class="chart-heading">
+                        <div><h2 id="pressure-heading">进气压力</h2><p>相对环境的表压 · bar</p></div>
+                        <div class="trace-toggles">
+                            <label class="toggle"><input type="checkbox" id="show-pedal-boost-limit" checked> 按踏板限增压</label>
+                            <label class="toggle"><input type="checkbox" id="show-linear-rpm-target"> V1.5 旧线性轴速目标</label>
+                            <label class="toggle"><input type="checkbox" id="show-cap-rpm-first" checked> 线性插值</label>
+                            <label class="toggle"><input type="checkbox" id="show-cap-shaft-last"> 先乘后限</label>
+                            <label class="toggle"><input type="checkbox" id="show-pedal-prototype"> 原轴速目标</label>
+                            <label class="toggle"><input type="checkbox" id="show-airflow-prototype"> 气流估算</label>
+                            <label class="toggle"><input type="checkbox" id="show-legacy"> Legacy</label>
+                            <label class="toggle"><input type="checkbox" id="compare"> V2</label>
+                            <label class="toggle"><input type="checkbox" id="show-physical"> 双容积</label>
+                        </div>
+                    </header>
+                    <div class="legend" id="pressure-legend"></div>
+                    <canvas id="pressure-chart" role="img" aria-label="节气门前管压与节气门后歧管压力的时间曲线"></canvas>
+                    <div class="chart-caption" id="pressure-cursor">移动指针读取历史时刻</div>
+                </section>
+
+                <section class="panel chart-panel" aria-labelledby="engine-heading">
+                    <header class="chart-heading">
+                        <div><h2 id="engine-heading">发动机与涡轮</h2><p id="engine-unit">% · 各模型的参考轴速</p></div>
+                        <label class="sr-only" for="channel">发动机图表信号</label>
+                        <select id="channel"><option value="torque">发动机扭矩</option><option value="rpm">发动机转速</option><option value="rotor" selected>涡轮相对轴速</option><option value="valve">BOV 开度</option></select>
+                        <label class="toggle" id="rotor-target-toggle"><input type="checkbox" id="show-rotor-target"> V1.5 目标轴速</label>
+                    </header>
+                    <div class="legend" id="engine-legend"></div>
+                    <canvas id="engine-chart" role="img" aria-label="所选发动机或涡轮信号的时间曲线"></canvas>
+                </section>
+            </div>
+
+            <div class="sidebar">
+            <section class="panel exhaust" aria-labelledby="exhaust-heading">
+                <header class="exhaust-heading">
+                    <h2 id="exhaust-heading">排气观察</h2>
+                    <span>V1.5 · 按踏板限增压</span>
+                </header>
+                <div class="exhaust-display" id="exhaust-display" data-effect="idle">
+                    <span class="exhaust-symbol" aria-hidden="true"></span>
+                    <div>
+                        <strong id="exhaust-effect">无放炮</strong>
+                        <p id="exhaust-last">试试「断火再点火」</p>
+                    </div>
+                </div>
+                <div class="exhaust-readouts">
+                    <span id="exhaust-combustion">—</span>
+                    <span>热度 <output id="exhaust-heat">0%</output></span>
+                    <span title="残油量以明火所需的燃烧量为 1">残油 <output id="exhaust-fuel">0.000</output></span>
+                </div>
+                <details class="exhaust-tuning">
+                    <summary>排气调教</summary>
+                    <div id="exhaust-settings" class="fields"></div>
+                </details>
+            </section>
+            <aside class="panel setup" aria-labelledby="setup-heading">
+                <h2 id="setup-heading">试验设置</h2>
+                <label class="bench-mode" for="bench">发动机模式
+                    <select id="bench"><option value="load">有负载 · 转速随扭矩变化</option><option value="free">空挡 · 无外部负载</option><option value="dyno">定转速试验台</option></select>
+                </label>
+                <div id="engine-rpm-setting" class="fields"></div>
+                <label class="toggle"><input id="mechanical-idle-throttle" type="checkbox" checked
+                    aria-describedby="mechanical-idle-throttle-help"> 机械怠速油门补偿</label>
+                <p id="mechanical-idle-throttle-help" class="field-help">关闭后，Legacy、V2 和 V1.5 的发动机有效油门直接取踏板开度。Legacy 的涡轮轴速也会随之变化。</p>
+                <p id="engine-load-status" class="field-help"></p>
+                <details open>
+                    <summary>V1.5 共用设置</summary>
+                    <div id="prototype-settings" class="fields"></div>
+                    <form id="boost-curve-form" class="fields">
+                        <label for="boost-curve">增压能力曲线 · 相对轴速, 最大增压比例</label>
+                        <textarea id="boost-curve" rows="4" spellcheck="false" aria-describedby="boost-curve-help"
+                            placeholder="0, 0&#10;0.4, 0.1&#10;0.7, 0.5&#10;1, 1"></textarea>
+                        <p id="boost-curve-help" class="field-help">两列都用 0–1，轴速递增。比例乘以目标增压得到 bar。自动补齐 (0, 0) 和 (1, 1)，留空时使用轴速平方曲线，从零轴速开始连续增压。</p>
+                        <button type="submit">应用曲线并重放</button>
+                        <p id="boost-curve-status" class="field-help" role="status"></p>
+                    </form>
+                </details>
+                <label class="bench-mode" for="turbo-preset">双容积涡轮预设
+                    <select id="turbo-preset">
+                        <option value="quick">小涡轮 · 低转响应</option>
+                        <option value="balanced" selected>中型涡轮 · 均衡</option>
+                        <option value="highFlow">大涡轮 · 高转流量</option>
+                        <option value="custom" disabled>自定义</option>
+                    </select>
+                </label>
+                <section class="tuning" aria-labelledby="tuning-heading">
+                    <h2 id="tuning-heading">常用调教</h2>
+                    <div id="tuning-settings" class="fields"></div>
+                </section>
+                <details id="calibration">
+                    <summary>按试验结果标定</summary>
+                    <p class="field-help">先选测量工况。只有应用目标时，台架才会把算出的硬件值写回常用调教。</p>
+                    <form id="rise-calibration" class="fields calibration-form">
+                        <label class="field">起压试验发动机转速 · RPM <input id="spool-test-rpm" type="number" min="1000" max="8500" step="50" value="4200" required></label>
+                        <output id="rise-result" class="field-help" aria-live="polite"></output>
+                        <label class="field">想要的起压时间 · s <input id="spool-time-goal" type="number" step="any" required></label>
+                        <button type="submit">按起压时间设定储能</button>
+                        <p id="rise-feedback" class="field-help calibration-feedback" role="status"></p>
+                    </form>
+                    <form id="flow-calibration" class="fields calibration-form">
+                        <label class="field">高转试验发动机转速 · RPM <input id="capacity-test-rpm" type="number" min="1500" max="9000" step="50" value="6500" required></label>
+                        <output id="capacity-result" class="field-help" aria-live="polite"></output>
+                        <label class="field">想要的歧管压力 · bar <input id="capacity-goal" type="number" min="-1.2" max="6" step="any" required></label>
+                        <button type="submit">按高转压力设定流量</button>
+                        <p id="capacity-feedback" class="field-help calibration-feedback" role="status"></p>
+                    </form>
+                </details>
+                <div id="settings"></div>
+                <details>
+                    <summary>用实物压气机图上的一点标定</summary>
+                    <form id="compressor-point" class="fields">
+                        <p class="field-help">在你选作 100% 轴速的修正转速线上取一点。零流量压比在涡轮高级规格里。</p>
+                        <label class="field">压比 <input id="map-ratio" type="number" min="1" step="any" required></label>
+                        <label class="field">修正质量流量 · kg/s <input id="map-flow" type="number" min="0.001" step="any" required></label>
+                        <button type="submit">按该点设定供气能力</button>
+                        <p id="map-feedback" class="field-help" role="status"></p>
+                    </form>
+                </details>
+                <p class="scope-note">各模型共用简化发动机和试验输入，ALS 关闭。</p>
+            </aside>
+            </div>
+        </div>
+    </main>
+</body>
+</html>

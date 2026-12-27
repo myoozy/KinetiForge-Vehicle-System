@@ -32,6 +32,16 @@ The assembly updates automatically by default. For standalone wheel or axle comp
 
 Class or property names may change between releases. Before opening an upgraded project, back it up and copy the complete `[CoreRedirects]` section from the plugin's `Config/DefaultEngine.ini` into the project's `Config/DefaultEngine.ini` (create the project file if needed). Open the project and resolve any reported asset errors; then inspect and resave affected assets. Many configuration properties are now `protected`; use their corresponding `SetXXXX` functions when Blueprint access requires it.
 
+### Turbo migration and tuning
+
+The engine uses one turbo solver. Existing assets retain shared settings such as **Boost Target (bar)**, **Full Boost RPM**, **Spool Up Duration**, and **Boost Efficiency**. A boost target of zero leaves the engine naturally aspirated.
+
+If you authored custom settings in the experimental nested turbo config, copy the pressure curve, exhaust drive response, and blow-off event settings into the corresponding fields directly on **Turbo Config**. Refresh any Blueprint nodes that split the old struct or reference retired fields.
+
+The `BP_TCR` example uses a 1.5 bar target. To tune it, open `BP_TCREngine` and check a full-throttle pull under load. Follow the [turbo tuning guide](Tools/TurboSandbox/README.md#tuning-the-turbo-in-unreal) for pressure, shaft response, anti-lag, and the optional Blueprint audio event.
+
+The retired runtime implementations are available at Git tag `turbo-models-before-cleanup`.
+
 ## Videos
 
 - [Installation (YouTube)](https://youtu.be/Ajve3ndHV04) · [Bilibili](https://www.bilibili.com/video/BV1SxJkzPEcA)

@@ -53,18 +53,34 @@ bool FVehiclePowerUnitBridgeCommandTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Result remains a published snapshot until PublishResult"),
 		Bridge->ReadResult().EngineState.EngineAngularVelocity, InitialResult.EngineState.EngineAngularVelocity);
 	Runtime.bShouldTriggerTurboBlowOffCallback = true;
+	Runtime.ExhaustConfig.IgnitionProbability = 1.f;
+	Runtime.ExhaustConfig.ExhaustScavengingStrength = 0.f;
+	Runtime.EngineState.OperationMode = EVehicleEngineOperationMode::Shutting;
+	Runtime.EngineState.ExhaustHeat = 0.9f;
+	Runtime.EngineState.UnburntFuelBuffer = 2.f * Runtime.ExhaustConfig.FlameFuelThreshold;
+	Runtime.UpdateEngineAndCalculateOutputTorque(0.004f, 0.f, false);
+	Runtime.UpdateEngineAndCalculateOutputTorque(0.004f, 0.f, false);
+	TestEqual(TEXT("A later substep clears the instantaneous backfire value"), Runtime.EngineState.BackfireIntensity, 0.f);
 	Bridge->PublishResult();
 	Runtime.bShouldTriggerTurboBlowOffCallback = true;
+	Runtime.EngineState.UnburntFuelBuffer = Runtime.ExhaustConfig.FlameFuelThreshold;
+	Runtime.UpdateEngineAndCalculateOutputTorque(0.004f, 0.f, false);
+	Runtime.UpdateEngineAndCalculateOutputTorque(0.004f, 0.f, false);
+	Runtime.EngineState.EngineAngularVelocity = 91.f;
 	Bridge->PublishResult();
 	FVehicleEngineSimState PresentedEngineState;
 	bool bTurboEvent = false;
-	bool bBackfireEvent = false;
-	Bridge->ReadEngineResult(PresentedEngineState, bTurboEvent, bBackfireEvent);
+	float BackfireIntensity = 0.f;
+	Bridge->ReadEngineResult(PresentedEngineState, bTurboEvent, BackfireIntensity);
 	TestEqual(TEXT("Published engine state advances only at publication"), PresentedEngineState.EngineAngularVelocity, 91.f);
 	TestTrue(TEXT("Events coalesce until one consumer read"), bTurboEvent);
+	TestEqual(TEXT("The strongest backfire survives across substeps and publications"), BackfireIntensity, 2.f);
+	TestEqual(TEXT("The last simulation state is still instantaneous"), PresentedEngineState.BackfireIntensity, 0.f);
 	bTurboEvent = false;
-	Bridge->ReadEngineResult(PresentedEngineState, bTurboEvent, bBackfireEvent);
+	BackfireIntensity = 0.f;
+	Bridge->ReadEngineResult(PresentedEngineState, bTurboEvent, BackfireIntensity);
 	TestFalse(TEXT("Coalesced event is consumed only once"), bTurboEvent);
+	TestEqual(TEXT("Backfire is consumed only once"), BackfireIntensity, 0.f);
 	return true;
 }
 

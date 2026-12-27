@@ -4,9 +4,15 @@
 
 bool FVehiclePowerUnitRuntime::Initialize()
 {
+	RatedTurboTorque.Reset();
 	// reset rev-limiter
 	EngineState.RevLimiterTimer = EngineParameters.RevLimiterTime;
 	return FVehicleGearboxSolver::CalculateGearRatios(GearboxConfig, ForwardGearRatios, ReverseGearRatios);
+}
+
+void FVehiclePowerUnitRuntime::SetRatedTurboTorque(TOptional<float> InTorque)
+{
+	RatedTurboTorque = InTorque;
 }
 
 bool FVehiclePowerUnitRuntime::ShiftToGear(int32 TargetGear, bool bImmediate)
@@ -32,9 +38,11 @@ float FVehiclePowerUnitRuntime::UpdateEngineAndCalculateOutputTorque(
 	// update engine: use the cached clutch torque, as in DriveAssembly.
 	const float CachedClutchTorque = bHasDrivenAxles ? ClutchState.ClutchTorque : 0.f;
 	// sequential transmission disables spark when shifting up
+	bool bBackfireEvent = false;
 	FVehicleEngineSolver::UpdatePhysics(EngineParameters, TurboConfig, ExhaustConfig, TorqueLUT,
 		EngineState, DeltaTime, Throttle, CachedClutchTorque, GearboxState.bShouldCutSpark,
-		bShouldTriggerTurboBlowOffCallback, bShouldTriggerBackfiringCallback);
+		bShouldTriggerTurboBlowOffCallback, bBackfireEvent);
+	if (bBackfireEvent) PendingBackfireIntensity = FMath::Max(PendingBackfireIntensity, EngineState.BackfireIntensity);
 
 	// get gearbox output torque; P2 stays upstream of the selected gear ratio.
 	return FVehicleGearPathSolver::CalculateOutputTorque(CachedClutchTorque + GearboxState.P2MotorTorque,
@@ -57,6 +65,10 @@ void FVehiclePowerUnitRuntime::UpdateClutchFromOutputShaft(float DeltaTime, floa
 	Input.ReflectedDriveShaftStiffness = Reflection.ReflectedDriveShaftStiffness;
 	Input.EngineAngularVelocity = EngineState.EngineAngularVelocity;
 	Input.EngineInertia = EngineParameters.EngineInertia;
-	Input.EngineMaxTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig);
+	if (!RatedTurboTorque.IsSet())
+	{
+		RatedTurboTorque = FVehicleEngineSolver::CalculateMaxTorque(EngineParameters, TurboConfig, TorqueLUT);
+	}
+	Input.EngineMaxTorque = RatedTurboTorque.GetValue();
 	FVehicleClutchSolver::Update(ClutchConfig, ClutchState, Input);
 }

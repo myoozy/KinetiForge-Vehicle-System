@@ -110,6 +110,7 @@ void FVehiclePowerUnitBridge::ConsumeInputs()
 		Runtime.TurboConfig = EngineSettings->TurboConfig;
 		Runtime.ExhaustConfig = EngineSettings->ExhaustConfig;
 		Runtime.TorqueLUT = MoveTemp(EngineSettings->TorqueLUT);
+		Runtime.SetRatedTurboTorque(EngineSettings->RatedTurboTorque);
 	}
 	if (bApplyClutchSettings) Runtime.ClutchConfig = ClutchSettings;
 	if (bApplyGearboxSettings)
@@ -139,20 +140,28 @@ void FVehiclePowerUnitBridge::PublishResult()
 	PublishedResult.ClutchState = Runtime.ClutchState;
 	PublishedResult.InputValues = DriveInput.InputValues;
 	PublishedResult.Telemetry = DriveInput.Telemetry;
-	// Coalesce events exactly as the old pending bool flags did, until game Tick consumes.
+	// Coalesce events until game Tick consumes, retaining the strongest backfire for effects.
 	bPendingTurboEvent |= Runtime.bShouldTriggerTurboBlowOffCallback;
-	bPendingBackfireEvent |= Runtime.bShouldTriggerBackfiringCallback;
+	PendingBackfireIntensity = FMath::Max(PendingBackfireIntensity, Runtime.PendingBackfireIntensity);
 	Runtime.bShouldTriggerTurboBlowOffCallback = false;
-	Runtime.bShouldTriggerBackfiringCallback = false;
+	Runtime.PendingBackfireIntensity = 0.f;
 }
 
 void FVehiclePowerUnitBridge::ReadEngineResult(FVehicleEngineSimState& State, bool& bTurboEvent, bool& bBackfireEvent)
 {
+	float BackfireIntensity = 0.f;
+	ReadEngineResult(State, bTurboEvent, BackfireIntensity);
+	bBackfireEvent |= BackfireIntensity > 0.f;
+}
+
+void FVehiclePowerUnitBridge::ReadEngineResult(FVehicleEngineSimState& State, bool& bTurboEvent, float& BackfireIntensity)
+{
 	FScopeLock Lock(&TransferMutex);
 	State = PublishedResult.EngineState;
 	bTurboEvent |= bPendingTurboEvent;
-	bBackfireEvent |= bPendingBackfireEvent;
-	bPendingTurboEvent = bPendingBackfireEvent = false;
+	BackfireIntensity = FMath::Max(BackfireIntensity, PendingBackfireIntensity);
+	bPendingTurboEvent = false;
+	PendingBackfireIntensity = 0.f;
 }
 
 void FVehiclePowerUnitBridge::ReadClutchResult(FVehicleClutchSimState& State) const

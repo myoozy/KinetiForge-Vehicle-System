@@ -28,14 +28,18 @@ struct KINETIFORGE_API FVehiclePowerUnitRuntime
 	TArray<float> ForwardGearRatios;
 	TArray<float> ReverseGearRatios;
 	bool bShouldTriggerTurboBlowOffCallback = false;
-	bool bShouldTriggerBackfiringCallback = false;
+	float PendingBackfireIntensity = 0.f;
 
 	/** Call after supplying configuration/LUT, before stepping a new runtime. */
 	bool Initialize();
+	void SetRatedTurboTorque(TOptional<float> InTorque);
 	bool ShiftToGear(int32 TargetGear, bool bImmediate = false);
 	/** Explicit standalone clock; legacy component timing has not moved here. */
 	bool AdvanceShift(float DeltaTime);
 	float UpdateEngineAndCalculateOutputTorque(float DeltaTime, float Throttle, bool bHasDrivenAxles);
 	void UpdateClutchFromOutputShaft(float DeltaTime, float ClutchPedalValue,
 		float OutputAngularVelocity, float OutputInertia, float OutputDriveShaftStiffness);
+
+private:
+	TOptional<float> RatedTurboTorque;
 };

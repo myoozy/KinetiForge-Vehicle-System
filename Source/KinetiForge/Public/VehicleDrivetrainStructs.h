@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Curves/CurveFloat.h"
+#include "VehicleUtilities.h"
 #include "VehicleDrivetrainStructs.generated.h"
 
 /*****************************ENGINE******************************/
@@ -21,62 +23,77 @@ struct KINETIFORGE_API FVehicleNaturallyAspiratedEngineConfig
 {
 	GENERATED_USTRUCT_BODY()
 
+	/** Naturally aspirated torque scale in Nm. Higher values give more torque across the torque curve. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float MaxEngineTorque = 400.f;
 
 	/**
-	* normalized engine torque curve
+	* X is engine RPM. Y is the multiplier on MaxEngineTorque at full throttle before turbo boost.
+	* The engine samples the curve between EngineIdleRPM and EngineMaxRPM.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	UCurveFloat* EngineTorqueCurve = nullptr;
 
+	/** RPM below which idle control helps the engine recover. Zero disables idle control. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float EngineIdleRPM = 900.f;
 
+	/** Engine redline in RPM. Raising it lets the engine rev higher before spark cut. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float EngineMaxRPM = 6000.f;
 
+	/** Rotational inertia in kg m². More inertia slows changes in RPM. Less makes the engine rev and drop RPM faster. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float EngineInertia = 0.2f;
 
 	/**
-	* The internal friction of the engine at 0 rpm
+	* Mechanical friction torque at zero RPM, in Nm. Raising it increases the torque needed to start the engine.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float StartFriction = 50.f;
 
 	/**
-	* The Slope (Tangent) of the internal friction of engine
+	* Additional mechanical friction torque per RPM. Raising it increases drag, especially at high RPM.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float FrictionCoefficient = 0.005f;
 
 	/**
-	* The Slope (Tangent) of the friction of engine caused by pumping
+	* Pumping loss in Nm per RPM with the throttle closed. Raising it increases engine braking on lift.
+	* The loss fades as the throttle opens.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0"))
 	float PumpingLossCoefficient = 0.005f;
 
+	/** Throttle opening response below idle. Larger positive values react faster. Zero applies the target immediately. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float IdleThrottleInterpSpeed = 1.f;
 
+	/** Minimum spark cut in seconds from the first step above redline. Spark also requires RPM to return to redline or below. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float RevLimiterTime = 0.05f;
 
 	/**
-	* If Lambda < 1.f, there will be unburnt fuel, which will cause back fireing
+	* Mixture setting at high throttle. Below 1 is richer.
+	* Lower values send more unburnt fuel into the exhaust during high-throttle combustion.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float MaxPowerLambda = 0.85f;
 
 	/**
-	* If Lambda < 1.f, there will be unburnt fuel, which will cause back fireing
+	* Mixture setting when the engine is slowing the vehicle. Below 1 is richer.
+	* Lower values leave more unburnt fuel in the exhaust when fuel is still being injected.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float DeceleratingLambda = 0.9f;
 
+	/** How quickly unburnt fuel builds up in the exhaust. Raise it to fill the buffer faster. Zero stops accumulation. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EngineSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float UnburntFuelAccumulationRate = 2.f;
+
+	/** Preserve the built-in throttle opening with the pedal released. Turn off to let the throttle close above idle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "EngineSetup")
+	bool bUseMechanicalIdleThrottle = true;
 };
 
 USTRUCT(BlueprintType, Blueprintable)
@@ -84,87 +101,187 @@ struct KINETIFORGE_API FVehicleEngineTurboConfig
 {
 	GENERATED_USTRUCT_BODY()
 
-	/**
-	* if max boost pressure > 0, will be considered as turbo charged
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
+	/** Maximum boost in gauge bar at full shaft speed. Zero disables the turbo. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", DisplayName = "Boost Target (bar)"))
 	float MaxBoostPressure = 0.f;
 
-	/**
-	* Minimum pressure (vacuum, restriction from the intake) when throttle input is really small(but above 0).
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
-	float StaticIntakeRestriction = -0.2f;
+	/** Steady full-pedal RPM where positive boost starts. The shaft can spin below this speed. Set to zero for a ramp from rest. Keep below Full Boost RPM. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0"))
+	float BoostStartRPM = 1200.f;
 
-	/**
-	* The engine RPM at which the turbo starts to generate positive pressure (spool up).
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
-	float SpoolStartRPM = 1200.f;
-
-	/**
-	* The engine RPM at which the turbo reaches maximum pressure.
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
+	/** RPM at which sustained full pedal targets full shaft speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0"))
 	float FullBoostRPM = 3500.f;
 
 	/**
-	* Time in seconds to reach ~95% max boost.
+	* Time in seconds for the rotor to complete about 95% of its reference rise at full throttle.
+	* Shorter times make the rotor respond faster. Longer times give a slower build-up.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0"))
 	float SpoolUpDuration = 0.5f;
 
 	/**
-	* Time in seconds to loose pressure when throttle is closed(BOV open).
+	* Scales how much torque the engine gains from the same boost. More gives more boost torque.
+	* It also scales torque lost to intake vacuum.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
-	float PressureDecayDuration = 0.2f;
-
-	/**
-	* Determines how effectively boost pressure converts to torque.
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float BoostEfficiency = 0.7f;
 
 	/**
-	* Enables Anti-Lag System (bang-bang) to keep turbo spooled off-throttle.
-	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup")
+	 * Seconds to complete 95% of a manifold pressure change. Applies to both rising and falling pressure.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s"))
+	float PressureResponseTime = 0.1f;
+
+	/**
+	 * Time in seconds for the rotor to lose 95% of its starting speed under bearing drag alone.
+	 * Higher values let the rotor coast longer when exhaust drive drops. Lower values make it slow down faster.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.01", ClampMax = "10.0", Units = "s"))
+	float RotorCoastDuration = 1.2f;
+
+	/** Seconds for exhaust drive to respond by 95% to RPM or combustion changes. Zero gives immediate response. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo", meta = (ClampMin = "0.0", UIMax = "0.25", Units = "s"))
+	float ExhaustDriveResponseTime = 0.05f;
+
+	/** Maps effective shaft speed above boost onset to a fraction of maximum boost. The endpoints are pinned at (0, 0) and (1, 1). An empty curve uses squared effective speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turbo")
+	FRuntimeFloatCurve PressureCurve;
+
+	/** Reference manifold vacuum in gauge bar at idle with the pedal fully released and zero boost. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Turbo", meta = (ClampMin = "-1.0", ClampMax = "0.0"))
+	float StaticIntakeRestriction = -0.2f;
+
+	/** Enables anti-lag on lift and during shift or limiter spark cuts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag")
 	bool bEnableAntiLag = false;
 
 	/**
-	* minimum rpm to trigger anti-lag system
+	* Fraction of target boost used to request a shaft speed during anti-lag.
+	* On lift, the shaft can hold its current speed. During a fueled spark cut it can spool
+	* toward the request within the current RPM and pedal limits. Zero disables anti-lag.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
-	float AntiLagMinRPM = 2000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bEnableAntiLag", EditConditionHides))
+	float AntiLagTargetPressureRatio = 0.9f;
 
 	/**
-	* When antilag is activated, attempt to maintain a proportion of the maximum boost value. 
-	* e.g. MaxBoostPressure = 1.0bar, AntiLagTargetPressureRatio = 0.8, then anti-lag system will keep the target pressure at 0.8bar.
+	* Minimum engine RPM for anti-lag. Raising it restricts anti-lag to higher RPM.
+	* Lowering it lets anti-lag work further down the rev range when the other conditions are met.
 	*/
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TurboSetup", meta = (ClampMin = "0.0"))
-	float AntiLagTargetPressureRatio = 0.9f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", EditCondition = "bEnableAntiLag", EditConditionHides))
+	float AntiLagMinRPM = 2000.f;
+
+	/** Maximum hold time in seconds from an armed lift or spark cut. Zero disables anti-lag. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", Units = "s", EditCondition = "bEnableAntiLag", EditConditionHides))
+	float AntiLagMaxDuration = 1.f;
+
+	/**
+	 * Minimum accelerator position to prepare anti-lag, from 0 to 1. For example, 0.5 means half pedal.
+	 * Lower values let it prepare on lighter throttle. Higher values require more pedal.
+	 * Arming requires cylinder fuel, spark, and RPM above the minimum. The armed state survives a gradual lift.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bEnableAntiLag", EditConditionHides))
+	float AntiLagArmingThrottle = 0.50f;
+
+	/**
+	 * Maximum accelerator position for lift activation, from 0 to 1. Fueled spark cuts can activate above it.
+	 * Lower values require a deeper lift. Higher values let it engage with more pedal still applied.
+	 * Set it below the arming position. The hold continues at or below this position, including with cylinder fuel cut.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Anti-Lag", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bEnableAntiLag", EditConditionHides))
+	float AntiLagActivationThrottle = 0.10f;
+
+	/** Allows the Blueprint blow-off event to fire as the pedal crosses the release position with sufficient outlet pressure. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blow-Off")
+	bool bEnableBlowOffEvent = true;
+
+	/** Pedal position the driver crosses on release. Zero uses a fully released pedal. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blow-Off", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bEnableBlowOffEvent"))
+	float BlowOffReleasePedal = 0.f;
+
+	/** Minimum estimated outlet gauge pressure in bar when the pedal crosses the release position. Zero allows any positive pressure. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blow-Off", meta = (ClampMin = "0.0", DisplayName = "Blow-Off Minimum Charge Pressure (bar)", EditCondition = "bEnableBlowOffEvent"))
+	float BlowOffMinimumChargePressure = 0.f;
+
+	/** Bake the authored pressure curve on the game thread before passing it to the solver. */
+	void PostSerialize(const FArchive& Ar);
+	void BakePressureCurve();
+
+	// Load-only fields. A negative sentinel distinguishes missing tags from explicit zeroes.
+	UPROPERTY()
+	float SpoolStartRPM_DEPRECATED = -1.f;
+
+	UPROPERTY()
+	float PressureBuildDuration_DEPRECATED = -1.f;
+
+	TOptional<FVehicleLUT<32>> BakedPressureCurve;
 };
 
-USTRUCT(BlueprintType, Blueprintable)
+template<>
+struct TStructOpsTypeTraits<FVehicleEngineTurboConfig> : TStructOpsTypeTraitsBase2<FVehicleEngineTurboConfig>
+{
+	enum { WithPostSerialize = true };
+};
+
+struct FVehicleTurboAntiLagState
+{
+	bool bArmed = false;
+	float TimeRemaining = 0.f;
+	float RotorAtActivation = 0.f;
+};
+
+struct FVehicleTurboState
+{
+	FVehicleTurboAntiLagState AntiLag;
+	// Relative to the drive needed for full boost. May exceed one above FullBoostRPM.
+	float ExhaustDriveRatio = 0.f;
+	float AntiLagExhaust = 0.f;
+	float Rotor = 0.f;
+	float ManifoldBoost = 0.f;
+	float CompressorBoost = 0.f; // Outlet pressure estimate from current shaft speed, in gauge bar.
+	float PreviousPedal = 0.f;
+};
+
+USTRUCT(BlueprintType)
 struct KINETIFORGE_API FVehicleEngineExhaustConfig
 {
 	GENERATED_USTRUCT_BODY()
 
+	/** How quickly exhaust flow clears unburnt fuel. Higher values leave less fuel for pops. Lower values let it linger. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float ExhaustScavengingStrength = 2.f;
+
+	/** How quickly exhaust heat rises toward its current target. Larger positive values heat it faster. Zero applies the target immediately. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float HeatUpRate = 0.5f;
+
+	/** How quickly exhaust heat falls toward its current target. Larger positive values cool it faster. Zero applies the target immediately. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float CoolDownRate = 0.2f;
+
+	/** Minimum exhaust heat for a pop, on a 0 to 1 scale. Raise it to require hotter exhaust. Lower it to allow pops sooner. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", AdvancedDisplay))
 	float FlashPoint = 0.5f;
+
+	/**
+	 * Ignition chance over 1/30 second at backfire intensity 1, once heat and fuel thresholds are met.
+	 * The solver adjusts this chance to the elapsed time. Higher values make pops more frequent. Zero disables ignition.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", ClampMax = "1.0", AdvancedDisplay))
 	float IgnitionProbability = 0.1f;
+
+	/** Unburnt fuel required before a pop can occur. Lower values allow pops with less fuel. Higher values delay them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float PopFuelThreshold = 0.2f;
+
+	/**
+	 * Unburnt fuel level that gives backfire intensity 1, the flame threshold for effects.
+	 * Lower it for stronger pops and easier flames. Higher values require more fuel. Keep it above PopFuelThreshold.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float FlameFuelThreshold = 0.25f;
+
+	/** Heat added by a backfire at intensity 1. Higher values keep the exhaust hotter between pops. Zero removes the heat spike. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ExhaustSetup", meta = (ClampMin = "0.0", AdvancedDisplay))
 	float BackfireHeatSpike = 0.15f;
 };
@@ -204,6 +321,7 @@ struct KINETIFORGE_API FVehicleEngineSimState
 	float UnburntFuelBuffer = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	float TurboSpool = 0.f;
+	/** Intake manifold gauge pressure in bar. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	float TurboPressure = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Exhaust")
@@ -212,12 +330,14 @@ struct KINETIFORGE_API FVehicleEngineSimState
 	float BackfireIntensity = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Movement")
 	float RevLimiterTimer = 0.f;
+	bool bRevLimiterActive = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Force")
 	float P1MotorTorque = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	bool bIsTurboBlowingOff = false;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Turbo")
 	bool bIsAntiLagTriggered = false;
+	FVehicleTurboState Turbo;
 };
 
 /*******************************CLUTCH********************************/

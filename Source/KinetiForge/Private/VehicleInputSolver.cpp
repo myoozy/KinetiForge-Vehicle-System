@@ -6,16 +6,23 @@
 
 namespace
 {
-	float InterpAxis(float Current, float Target, float DeltaTime, FVector2f Speed)
+	constexpr uint8 InputAxisMask(EVehicleInputAxis Axis)
+	{
+		return static_cast<uint8>(1u << static_cast<uint8>(Axis));
+	}
+
+	float InterpAxis(float Current, float Target, float DeltaTime, FVector2f Speed, bool bDirectInput)
 	{
 		const float SelectedSpeed = Target < SMALL_NUMBER ? Speed.Y : Speed.X;
-		return SelectedSpeed <= 0.f ? Target : FMath::FInterpConstantTo(Current, Target, DeltaTime, SelectedSpeed);
+		return bDirectInput || SelectedSpeed <= 0.f ? Target : FMath::FInterpConstantTo(Current, Target, DeltaTime, SelectedSpeed);
 	}
 
 	void UpdateThrottle(const FVehicleInputRuntimeSettings& Settings, FVehicleInputPipeline& Pipeline,
 		const FVehicleInputStepContext& Context, float DeltaTime)
 	{
 		const float RealThrottleInput = Pipeline.bSwitchThrottleAndBrake ? Pipeline.Raw.Brake : Pipeline.Raw.Throttle;
+		const bool bDirectInput = FVehicleInputSolver::UsesDirectInput(Pipeline,
+			Pipeline.bSwitchThrottleAndBrake ? EVehicleInputAxis::Brake : EVehicleInputAxis::Throttle);
 		if (Context.bHasGearbox)
 		{
 			//if not in gear and should rev-match
@@ -38,7 +45,7 @@ namespace
 			else
 			{
 				Pipeline.Smoothened.Throttle = InterpAxis(Pipeline.Smoothened.Throttle, RealThrottleInput,
-					DeltaTime, Settings.Throttle.InterpSpeed);
+					DeltaTime, Settings.Throttle.InterpSpeed, bDirectInput);
 				Pipeline.Smoothened.Throttle *= !(Settings.Assist.bEVClutchLogic &&
 					Context.GearboxState.CurrentGearRatio == 0.f);
 			}
@@ -46,7 +53,7 @@ namespace
 		else
 		{
 			Pipeline.Smoothened.Throttle = InterpAxis(Pipeline.Smoothened.Throttle, RealThrottleInput,
-				DeltaTime, Settings.Throttle.InterpSpeed);
+				DeltaTime, Settings.Throttle.InterpSpeed, bDirectInput);
 		}
 		Pipeline.Smoothened.Throttle = FMath::Clamp(Pipeline.Smoothened.Throttle, 0.f, 1.f);
 		Pipeline.Final.Throttle = FMath::Clamp(Settings.Throttle.ResponseCurve.Evaluate(Pipeline.Smoothened.Throttle), 0.f, 1.f);
@@ -55,8 +62,10 @@ namespace
 	void UpdateBrake(const FVehicleInputRuntimeSettings& Settings, FVehicleInputPipeline& Pipeline, float DeltaTime)
 	{
 		const float RealBrakeInput = Pipeline.bSwitchThrottleAndBrake ? Pipeline.Raw.Throttle : Pipeline.Raw.Brake;
-		//update brake
-		Pipeline.Smoothened.Brake = InterpAxis(Pipeline.Smoothened.Brake, RealBrakeInput, DeltaTime, Settings.Brake.InterpSpeed);
+		const bool bDirectInput = FVehicleInputSolver::UsesDirectInput(Pipeline,
+			Pipeline.bSwitchThrottleAndBrake ? EVehicleInputAxis::Throttle : EVehicleInputAxis::Brake);
+		Pipeline.Smoothened.Brake = InterpAxis(Pipeline.Smoothened.Brake, RealBrakeInput,
+			DeltaTime, Settings.Brake.InterpSpeed, bDirectInput);
 		Pipeline.Smoothened.Brake = FMath::Clamp(Pipeline.Smoothened.Brake, 0.f, 1.f);
 		Pipeline.Final.Brake = FMath::Clamp(Settings.Brake.ResponseCurve.Evaluate(Pipeline.Smoothened.Brake), 0.f, 1.f);
 	}
@@ -64,6 +73,7 @@ namespace
 	void UpdateClutch(const FVehicleInputRuntimeSettings& Settings, FVehicleInputPipeline& Pipeline,
 		const FVehicleInputStepContext& Context, float DeltaTime)
 	{
+		const bool bDirectInput = FVehicleInputSolver::UsesDirectInput(Pipeline, EVehicleInputAxis::Clutch);
 		if (Settings.Assist.bEVClutchLogic)
 		{
 			Pipeline.Smoothened.Clutch = 0.f;
@@ -88,12 +98,13 @@ namespace
 				? VehicleDrivetrainMath::DivideOrDefault(Rate, Context.GearboxConfig.ShiftDelay)
 				: Settings.Clutch.InterpSpeed.X;
 
-			Pipeline.Smoothened.Clutch = InterpAxis(Pipeline.Smoothened.Clutch, TargetClutchValue, DeltaTime, FinalInterpSpeed);
+			Pipeline.Smoothened.Clutch = InterpAxis(Pipeline.Smoothened.Clutch, TargetClutchValue,
+				DeltaTime, FinalInterpSpeed, bDirectInput);
 		}
 		else
 		{
 			Pipeline.Smoothened.Clutch = InterpAxis(Pipeline.Smoothened.Clutch, Pipeline.Raw.Clutch,
-				DeltaTime, Settings.Clutch.InterpSpeed);
+				DeltaTime, Settings.Clutch.InterpSpeed, bDirectInput);
 		}
 		Pipeline.Smoothened.Clutch = FMath::Clamp(Pipeline.Smoothened.Clutch, 0.f, 1.f);
 		Pipeline.Final.Clutch = FMath::Clamp(Settings.Clutch.ResponseCurve.Evaluate(Pipeline.Smoothened.Clutch), 0.f, 1.f);
@@ -112,7 +123,7 @@ namespace
 		}
 
 		Pipeline.Smoothened.Steering = InterpAxis(Pipeline.Smoothened.Steering, RealSteeringInput,
-			DeltaTime, Settings.Steering.InterpSpeed);
+			DeltaTime, Settings.Steering.InterpSpeed, FVehicleInputSolver::UsesDirectInput(Pipeline, EVehicleInputAxis::Steering));
 		Pipeline.Smoothened.Steering = FMath::Clamp(Pipeline.Smoothened.Steering, -1.f, 1.f);
 
 		if (Settings.Steering.ResponseCurve.bEnabled)
@@ -139,7 +150,7 @@ namespace
 			HandbrakeTarget = 1.f;
 		}
 		Pipeline.Smoothened.Handbrake = InterpAxis(Pipeline.Smoothened.Handbrake, HandbrakeTarget,
-			DeltaTime, Settings.Handbrake.InterpSpeed);
+			DeltaTime, Settings.Handbrake.InterpSpeed, FVehicleInputSolver::UsesDirectInput(Pipeline, EVehicleInputAxis::Handbrake));
 		Pipeline.Smoothened.Handbrake = FMath::Clamp(Pipeline.Smoothened.Handbrake, 0.f, 1.f);
 		Pipeline.Final.Handbrake = FMath::Clamp(Settings.Handbrake.ResponseCurve.Evaluate(Pipeline.Smoothened.Handbrake), 0.f, 1.f);
 	}
@@ -180,6 +191,11 @@ void FVehicleInputSolver::UpdateAxis(const FVehicleInputRuntimeSettings& Setting
 	}
 }
 
+bool FVehicleInputSolver::UsesDirectInput(const FVehicleInputPipeline& Pipeline, EVehicleInputAxis Axis)
+{
+	return (Pipeline.DirectInputAxes & InputAxisMask(Axis)) != 0;
+}
+
 void FVehicleInputSolver::ApplyCommand(FVehicleInputPipeline& Pipeline, const FVehicleInputCommand& Command)
 {
 	float* RawValue = nullptr;
@@ -212,6 +228,11 @@ void FVehicleInputSolver::ApplyCommand(FVehicleInputPipeline& Pipeline, const FV
 	*RawValue = Command.Input;
 	if (Command.bDirectInput)
 	{
+		Pipeline.DirectInputAxes |= InputAxisMask(Command.Axis);
 		*DirectValue = Command.Input;
+	}
+	else
+	{
+		Pipeline.DirectInputAxes &= ~InputAxisMask(Command.Axis);
 	}
 }

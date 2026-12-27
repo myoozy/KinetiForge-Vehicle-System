@@ -23,6 +23,7 @@ struct KINETIFORGE_API FVehicleEngineParameters
 	float MaxPowerLambda = 0.85f;
 	float DeceleratingLambda = 0.9f;
 	float UnburntFuelAccumulationRate = 2.f;
+	bool bUseMechanicalIdleThrottle = true;
 
 	static FVehicleEngineParameters FromConfig(const FVehicleNaturallyAspiratedEngineConfig& Config);
 };
@@ -32,7 +33,7 @@ class KINETIFORGE_API FVehicleEngineSolver
 {
 public:
 	static float CalculateMaxTorque(const FVehicleEngineParameters& Parameters,
-		const FVehicleEngineTurboConfig& TurboConfig);
+		const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT);
 	static void EngineAcceleration(const FVehicleEngineParameters& Parameters,
 		const FVehicleEngineTurboConfig& TurboConfig, const FVehicleLUT<32>& TorqueLUT,
 		FVehicleEngineSimState& State, float DeltaTime, bool& bShouldTriggerTurboBlowOffCallback);

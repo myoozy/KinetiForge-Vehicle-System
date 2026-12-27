@@ -27,7 +27,8 @@ public:
 		const FVehicleSuspensionSimState* RightSuspension, const FQuat4f* RightChassisRotation);
 	static void UpdateSteeringAssist(FVehicleAxleSimState& State,
 		const FVehicleAxleSteeringConfig& SteeringConfig,
-		const FVehicleSteeringAssistConfig& AssistConfig, float DeltaTime, float SteeringInput);
+		const FVehicleSteeringAssistConfig& AssistConfig, float DeltaTime, float SteeringInput,
+		bool bDirectSteering = false);
 	static void UpdateSteering(FVehicleAxleSimState& State,
 		const FVehicleAxleSteeringConfig& SteeringConfig, float SteeringInput, float TrackWidth);
 

@@ -30,9 +30,9 @@ void FVehicleAxleSolver::UpdateLinearVelocity(FVehicleAxleSimState& State,
 
 void FVehicleAxleSolver::UpdateSteeringAssist(FVehicleAxleSimState& State,
 	const FVehicleAxleSteeringConfig& SteeringConfig,
-	const FVehicleSteeringAssistConfig& AssistConfig, float DeltaTime, float SteeringInput)
+	const FVehicleSteeringAssistConfig& AssistConfig, float DeltaTime, float SteeringInput, bool bDirectSteering)
 {
-	if (AssistConfig.bSteeringAssistEnabled)
+	if (AssistConfig.bSteeringAssistEnabled && !bDirectSteering)
 	{
 		float TargetInput = 0.f;
 		FVector2D LocalVelocity2D = FVector2D(State.LocalLinearVelocity.X, State.LocalLinearVelocity.Y);

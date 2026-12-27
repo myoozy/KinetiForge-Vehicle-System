@@ -175,6 +175,7 @@ struct FVehicleWheelBindingProbe
 	static void PrepareSimulationStepInputs(UVehicleWheelComponent& Wheel) { Wheel.PrepareSimulationStepInputs(); }
 	static FVehicleAxleWheelInput CaptureSimulationTransmissionInput(UVehicleWheelComponent& Wheel) { return Wheel.CaptureSimulationTransmissionInput(); }
 	static float DisplayPhysicsDeltaTimeInv(const UVehicleWheelComponent& Wheel) { return Wheel.GetPhysicsDeltaTimeInvForCaller(); }
+	static void RefreshPublishedState(UVehicleWheelComponent& Wheel) { Wheel.RefreshPublishedWheelState(); }
 
 	static void LinkAxle(UVehicleAxleAssemblyComponent& Axle, UVehicleWheelComponent* Left,
 		UVehicleWheelComponent* Right, UVehicleDifferentialComponent* Differential)
@@ -202,6 +203,46 @@ struct FVehicleWheelBindingProbe
 		Axle.GetAxleBridge()->ConsumeInputs();
 	}
 };
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVehicleWheelSteeringReactionTest,
+	"KinetiForge.WheelRuntime.Binding.SteeringReaction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVehicleWheelSteeringReactionTest::RunTest(const FString& Parameters)
+{
+	TStrongObjectPtr<UVehicleWheelComponent> Wheel(NewObject<UVehicleWheelComponent>());
+	const auto Bridge = Wheel->GetWheelBridge();
+	FVehicleWheelRuntime& Runtime = Bridge->GetRuntimeForSimulation();
+	FVehicleSuspensionSimState& Suspension = Runtime.SuspensionState;
+	const FTransform ChassisTransform(FRotator(0., 90., 0.), FVector(10000., -5000., 150.), FVector(2., 3., 4.));
+	Bridge->GetFrameForSimulation().ChassisWorldTransform = ChassisTransform;
+	Suspension.bWheelOnGround = true;
+	Suspension.LowerBallJointChassisLocation = FVector3f(25.f, 40.f, -10.f);
+	Suspension.SteerAxisChassisDirection = FVector3f::UpVector;
+	Suspension.ImpactWorldNormal = FVector3f::UpVector;
+	Suspension.ImpactWorldLocation = ChassisTransform.TransformPositionNoScale(FVector(20., 40., -40.));
+	Suspension.ForceAlongImpactNormal = 1000.f;
+	Runtime.WheelState.TireForce = FVector3f(ChassisTransform.TransformVectorNoScale(FVector(0., 1000., 0.)));
+
+	const auto ReadTorque = [&]()
+	{
+		Bridge->PublishResult();
+		FVehicleWheelBindingProbe::RefreshPublishedState(*Wheel);
+		return Wheel->ComputeFeedBackTorque();
+	};
+	TestTrue(TEXT("Five centimeters of mechanical trail produces -50 N m with a vertical axis"),
+		FMath::IsNearlyEqual(ReadTorque(), -50.f));
+
+	Suspension.SteerAxisChassisDirection = FVector3f(1.f, 0.f, 1.f);
+	Suspension.ImpactWorldLocation = ChassisTransform.TransformPositionNoScale(FVector(25., 45., -40.));
+	Runtime.WheelState.TireForce = FVector3f::ZeroVector;
+	TestTrue(TEXT("Normal load contributes to the moment about a tilted, normalized axis"),
+		FMath::IsNearlyEqual(ReadTorque(), 50.f / FMath::Sqrt(2.f)));
+
+	Suspension.bWheelOnGround = false;
+	TestEqual(TEXT("Airborne wheels ignore residual contact loads"), ReadTorque(), 0.f);
+	return true;
+}
 
 namespace VehicleWheelBindingTest
 {

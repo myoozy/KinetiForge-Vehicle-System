@@ -117,4 +117,8 @@ struct FVehicleInputPipeline
     FVehicleInputState Final;
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     bool bSwitchThrottleAndBrake = false;
+
+    // Tracks the last command's interpolation mode by raw input axis.
+    UPROPERTY(Transient)
+    uint8 DirectInputAxes = 0;
 };

@@ -57,7 +57,7 @@ enum class EVehicleInputAxis : uint8
 	Handbrake
 };
 
-/** A single external input write; direct input also mirrors into its smoothed axis. */
+/** A single external input write. Direct input skips interpolation until another write changes the axis mode. */
 struct KINETIFORGE_API FVehicleInputCommand
 {
 	EVehicleInputAxis Axis = EVehicleInputAxis::Throttle;
@@ -75,5 +75,6 @@ public:
 	/** Updates only the requested axis; preserves the pipeline's current throttle/brake mapping. */
 	static void UpdateAxis(const FVehicleInputRuntimeSettings& Settings, FVehicleInputPipeline& Pipeline,
 		const FVehicleInputStepContext& Context, EVehicleInputAxis Axis, float DeltaTime);
+	static bool UsesDirectInput(const FVehicleInputPipeline& Pipeline, EVehicleInputAxis Axis);
 	static void ApplyCommand(FVehicleInputPipeline& Pipeline, const FVehicleInputCommand& Command);
 };
